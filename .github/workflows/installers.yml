@@ -137,19 +137,34 @@ jobs:
           code=0; ./install.sh --check || code=$?
           test "$code" -eq 2
 
-      # The key test reads the terminal: answer it on a pseudo terminal, with
-      # Alt+Up as xterm sends it.
+      # The shortcut prompts and the key test read the terminal: answer them on
+      # a pseudo terminal, keeping the shortcuts and pressing Alt+Up as xterm sends it.
       - name: Install, answering yes
         run: >-
           python3 .github/scripts/pty-drive.py ./install.sh
           'fullscreen.* \[y/N\]' 'y\n'
-          'Press .* now' '\x1b[1;3A'
+          'Jump back .*\]: ' '\n'
+          'Jump forward.*\]: ' '\n'
+          'Test: press .*skips\)' '\x1b[1;3A'
           'Install it now\? \[y/N\]' 'y\n'
 
       - name: Check only, after the install (expects exit 0)
         run: |
           cat ~/.claude/settings.json
           ./install.sh --check
+
+      # A second run types other shortcuts: they go into the installed mod's options.
+      - name: Choose other shortcuts
+        run: >-
+          python3 .github/scripts/pty-drive.py ./install.sh
+          'Jump back .*\[meta\+up\]: ' 'ctrl+shift+up\n'
+          'Jump forward.*\[meta\+down\]: ' 'ctrl+shift+down\n'
+
+      - name: The shortcuts are saved and kept
+        run: |
+          cat ~/.claude/settings.json
+          ./install.sh --check | tee out.txt
+          grep -q 'Shortcuts: ctrl+shift+up / ctrl+shift+down' out.txt
 
       - name: A session without --plugin-dir loads the mod
         working-directory: ${{ runner.temp }}

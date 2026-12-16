@@ -237,14 +237,16 @@ fi
 
 # ---------------------------------------------------------------- 3. Option as Meta
 
-# Reads one key press from the terminal and prints its bytes as hex.
+# Reads one key press from the terminal and prints its bytes as hex. Waits as
+# long as it takes; Ctrl+C still stops the installer (exit status 130).
 read_key_hex() {
   local saved bytes
   saved="$(stty -g </dev/tty)" || return 1
-  trap 'stty "$saved" </dev/tty 2>/dev/null' EXIT INT TERM
-  stty raw -echo min 0 time 100 </dev/tty   # wait up to 10 s for the first byte
+  trap 'stty "$saved" </dev/tty 2>/dev/null; echo >/dev/tty; exit 130' INT TERM
+  trap 'stty "$saved" </dev/tty 2>/dev/null' EXIT
+  stty -icanon -echo min 1 time 0 </dev/tty  # one key, no echo, signals still on
   bytes="$(dd bs=32 count=1 </dev/tty 2>/dev/null | od -An -tx1)"
-  stty min 0 time 2 </dev/tty               # the rest of the sequence, if split
+  stty min 0 time 2 </dev/tty                 # the rest of the sequence, if split
   bytes="$bytes $(dd bs=32 count=1 </dev/tty 2>/dev/null | od -An -tx1)"
   stty "$saved" </dev/tty
   trap - EXIT INT TERM
@@ -285,7 +287,7 @@ meta_hint() {
   if [ "$OS" != macos ]; then
     info "Most terminals on Linux and Windows send Alt as Meta. When nothing or a plain ↑ arrives,"
     info "something before Claude Code takes Alt+↑: the terminal, the IDE, tmux or the desktop."
-    info "Free the key there, or choose other shortcuts (below)."
+    info "Free the key there, or choose other shortcuts."
     return
   fi
   case "${TERM_PROGRAM:-}" in
@@ -306,53 +308,93 @@ valid_shortcut() {
     grep -Eq '^((ctrl|control|shift|meta|alt|option|opt)\+)+([a-z0-9]|[[:punct:]]|up|down|left|right|pageup|pgup|pagedown|pgdn|home|end|return|enter|tab|escape|esc|backspace|delete|space)$'
 }
 
-# Asks for other shortcuts; sets NEW_BACK and NEW_FORWARD.
-choose_shortcuts() {
-  info "Format: modifiers (ctrl, shift, alt) joined by +, then a key. Examples: ctrl+shift+up, ctrl+shift+k."
-  info "A key your terminal or desktop takes for itself (such as Ctrl+↑ on a Mac) does not work."
-  ask "Choose other shortcuts?" || return 1
-  local back forward
-  printf '    Jump back shortcut: '; read -r back </dev/tty || return 1
-  printf '    Jump forward shortcut: '; read -r forward </dev/tty || return 1
-  if ! valid_shortcut "$back" || ! valid_shortcut "$forward" || [ "$back" = "$forward" ]; then
-    bad "\"$back\" / \"$forward\" are not two different shortcuts in that format."
-    return 1
-  fi
-  NEW_BACK="$back"; NEW_FORWARD="$forward"
-  ok "The mod will use $back and $forward. Check them in a session with /read-from-top."
+# True when one of the shortcuts given needs the Meta key.
+uses_meta() {
+  printf '%s\n' "$@" | tr 'A-Z' 'a-z' | grep -Eq '(^|\+)(meta|alt|option|opt)\+'
 }
 
-section "3. Shortcuts ($META+↑ / $META+↓)"
-info "Terminal: ${TERM_PROGRAM:-unknown}, system: $OS"
-KEY_FAILED=""
-NEW_BACK=""
-NEW_FORWARD=""
-if [ "$CHECK_ONLY" = 1 ] || ! [ -r /dev/tty ] || ! [ -t 0 ]; then
-  if [ "$OS" = macos ] && [ "${TERM_PROGRAM:-}" = zed ] && zed_has_meta; then
-    ok "option_as_meta is on in $ZED_SETTINGS"
+# Asks for one shortcut on the terminal; Enter keeps $2. Sets KEY.
+read_shortcut() {
+  local answer
+  while :; do
+    printf '    %s [%s]: ' "$1" "$2"
+    if ! read -r answer </dev/tty; then echo; KEY="$2"; return; fi
+    answer="$(printf '%s' "$answer" | tr -d '[:space:]' | tr 'A-Z' 'a-z')"
+    if [ -z "$answer" ]; then KEY="$2"; return; fi
+    if valid_shortcut "$answer"; then KEY="$answer"; return; fi
+    bad "\"$answer\" is not a shortcut. Modifiers (ctrl, shift, meta) joined by +, then a key."
+  done
+}
+
+# Asks for both shortcuts, Enter keeping the ones in brackets. Sets BACK and
+# FORWARD, and NEW_BACK and NEW_FORWARD when they differ from what is set.
+choose_shortcuts() {
+  local back forward
+  while :; do
+    read_shortcut "Jump back   " "$BACK"; back="$KEY"
+    read_shortcut "Jump forward" "$FORWARD"; forward="$KEY"
+    [ "$back" != "$forward" ] && break
+    bad "Both are $back: choose two different shortcuts."
+  done
+  BACK="$back"; FORWARD="$forward"
+  if [ "$BACK" = "$CUR_BACK" ] && [ "$FORWARD" = "$CUR_FORWARD" ]; then
+    NEW_BACK=""; NEW_FORWARD=""
+    ok "Shortcuts: $BACK / $FORWARD"
   else
-    warn "Not tested: the key test needs an interactive terminal (run without --check)."
-    meta_hint
+    NEW_BACK="$BACK"; NEW_FORWARD="$FORWARD"
+    ok "The mod will use $BACK / $FORWARD (saved in step 4)."
   fi
-else
-  printf '    Press %s%s+↑%s now (or wait 10 seconds to skip) … ' "$BOLD" "$META" "$RESET"
-  HEX="$(read_key_hex)"
+}
+
+# Has the person press Meta+↑ once; sets KEY_FAILED when it does not arrive as such.
+test_meta_key() {
+  local hex code=0
+  printf '    Test: press %s%s+↑%s once, to see whether this terminal passes it on (Enter skips) ' "$BOLD" "$META" "$RESET"
+  hex="$(read_key_hex)" || code=$?
   echo
+  [ "$code" = 130 ] && exit 130
   # Meta+↑: CSI 1;3A (or 1;4/1;7/1;8 with more modifiers), or ESC before ↑.
-  case " $HEX " in
+  case " $hex " in
+    "  "|" 0a "|" 0d "|" 0d 0a ")
+      warn "Test skipped. In a session, press $META+↑ once and run /read-from-top to see it there." ;;
     *" 1b 5b 31 3b 33 41 "*|*" 1b 5b 31 3b 34 41 "*|*" 1b 5b 31 3b 37 41 "*|*" 1b 5b 31 3b 38 41 "*|*" 1b 1b 5b 41 "*|*" 1b 1b 4f 41 "*)
       ok "$META+↑ arrives as Meta+↑." ;;
     *" 1b 5b 41 "*|*" 1b 4f 41 "*)
       KEY_FAILED=1; bad "$META+↑ arrives as a plain ↑: the terminal does not send $META as Meta." ;;
     *)
-      if [ -n "$HEX" ]; then
-        KEY_FAILED=1; bad "$META+↑ arrives as something else (bytes: $HEX)."
-      elif ask "Nothing arrived. Did you press $META+↑?"; then
-        KEY_FAILED=1; bad "$META+↑ does not reach programs in this terminal."
-      else
-        warn "Test skipped."
-      fi ;;
+      KEY_FAILED=1; bad "$META+↑ arrives as something else (bytes: $hex)." ;;
   esac
+}
+
+section "3. Shortcuts"
+info "Terminal: ${TERM_PROGRAM:-unknown}, system: $OS"
+KEY_FAILED=""
+NEW_BACK=""
+NEW_FORWARD=""
+# The mod's list entry, read here so the shortcuts it has now can be shown.
+LIST="$("$CLAUDE_BIN" plugin list --json 2>/dev/null)"
+INSTALLED="$(printf '%s' "$LIST" | grep -Eo "\"id\"[[:space:]]*:[[:space:]]*\"$MOD_NAME@[^\"]*\"" | head -1 | sed -E 's/.*"([^"]+)"$/\1/')"
+CUR_BACK=""; CUR_FORWARD=""
+if [ -n "$INSTALLED" ] && [ -z "$SETTINGS_BAD" ]; then
+  CUR_BACK="$(json_get "$SETTINGS" pluginConfigs "$INSTALLED" options backKey)"
+  CUR_FORWARD="$(json_get "$SETTINGS" pluginConfigs "$INSTALLED" options forwardKey)"
+fi
+valid_shortcut "$CUR_BACK" || CUR_BACK=meta+up         # the mod's defaults
+valid_shortcut "$CUR_FORWARD" || CUR_FORWARD=meta+down
+BACK="$CUR_BACK"; FORWARD="$CUR_FORWARD"
+if [ "$CHECK_ONLY" = 1 ] || ! [ -r /dev/tty ] || ! [ -t 0 ]; then
+  ok "Shortcuts: $BACK / $FORWARD"
+  if ! uses_meta "$BACK" "$FORWARD"; then :
+  elif [ "$OS" = macos ] && [ "${TERM_PROGRAM:-}" = zed ] && zed_has_meta; then
+    ok "option_as_meta is on in $ZED_SETTINGS"
+  else
+    warn "Not tested whether $META+↑ arrives: that needs an interactive terminal (run without --check)."
+    meta_hint
+  fi
+else
+  info "meta is the $META key. Press Enter to keep a shortcut, or type another, such as ctrl+shift+up."
+  choose_shortcuts
+  if uses_meta "$BACK" "$FORWARD"; then test_meta_key; fi
   if [ -n "$KEY_FAILED" ]; then
     if [ "$OS" = macos ] && [ "${TERM_PROGRAM:-}" = zed ] && ! zed_has_meta; then
       info "Zed sends Option as Meta only with \"option_as_meta\": true (off by default)."
@@ -373,9 +415,12 @@ else
     else
       meta_hint
     fi
-    if [ -n "$KEY_FAILED" ]; then
-      if choose_shortcuts; then KEY_FAILED=""; else FAILED=1; fi
-    fi
+  fi
+  if [ -n "$KEY_FAILED" ]; then
+    info "Other shortcuts, without $META (Enter keeps these; a key the terminal or desktop"
+    info "takes for itself, such as Ctrl+↑ on a Mac, does not work either):"
+    choose_shortcuts
+    uses_meta "$BACK" "$FORWARD" && FAILED=1
   fi
 fi
 
@@ -384,8 +429,6 @@ fi
 section "4. Load the mod automatically"
 JUST_INSTALLED=""
 MOD_LOADS=""   # set once the mod is installed for the user and enabled
-LIST="$("$CLAUDE_BIN" plugin list --json 2>/dev/null)"
-INSTALLED="$(printf '%s' "$LIST" | grep -Eo "\"id\"[[:space:]]*:[[:space:]]*\"$MOD_NAME@[^\"]*\"" | head -1 | sed -E 's/.*"([^"]+)"$/\1/')"
 ENABLED=true; SCOPE=user
 if [ -n "$INSTALLED" ] && [ -n "$JSON_TOOL" ]; then
   ENABLED="$(printf '%s' "$LIST" | plugin_field "$INSTALLED" enabled)"
@@ -451,6 +494,8 @@ if [ -n "$NEW_BACK" ] && [ -n "$INSTALLED" ] && [ -z "$JUST_INSTALLED" ]; then
   else
     bad "Could not save the shortcuts. Set them in /config: backKey and forwardKey."; FAILED=1
   fi
+elif [ -n "$NEW_BACK" ] && [ -z "$INSTALLED" ]; then
+  warn "The shortcuts are not saved: the mod is not installed. Set them in /config: backKey and forwardKey."
 fi
 if [ -n "$INSTALLED" ] && [ -n "$IN_DIRS" ]; then
   warn "The mod is also listed in CLAUDE_CODE_PLUGIN_DIRS, so it may load twice."

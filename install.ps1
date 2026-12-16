@@ -78,20 +78,43 @@ function Test-Shortcut($text) {
   return $text.ToLower() -match '^((ctrl|control|shift|meta|alt|option|opt)\+)+([a-z0-9]|[^\w\s]|up|down|left|right|pageup|pgup|pagedown|pgdn|home|end|return|enter|tab|escape|esc|backspace|delete|space)$'
 }
 
-function Choose-Shortcuts {
-  Info 'Format: modifiers (ctrl, shift, alt) joined by +, then a key. Examples: ctrl+shift+up, ctrl+shift+k.'
-  Info 'A key your terminal or Windows takes for itself does not work.'
-  if (-not (Ask 'Choose other shortcuts?')) { return $false }
-  $back = Read-Host '    Jump back shortcut'
-  $forward = Read-Host '    Jump forward shortcut'
-  if (-not (Test-Shortcut $back) -or -not (Test-Shortcut $forward) -or $back -eq $forward) {
-    Bad "`"$back`" / `"$forward`" are not two different shortcuts in that format."
-    return $false
+# True when one of the shortcuts given needs the Alt (Meta) key.
+function Test-UsesMeta($back, $forward) {
+  return ("$back`n$forward".ToLower() -match '(^|\+|\n)(meta|alt|option|opt)\+')
+}
+
+# Asks for one shortcut; Enter keeps $default.
+function Read-Shortcut($label, $default) {
+  while ($true) {
+    $answer = Read-Host "    $label [$default]"
+    if ($null -eq $answer) { return $default }
+    $answer = ($answer -replace '\s', '').ToLower()
+    if ($answer -eq '') { return $default }
+    if (Test-Shortcut $answer) { return $answer }
+    Bad "`"$answer`" is not a shortcut. Modifiers (ctrl, shift, alt) joined by +, then a key."
   }
-  $script:NewBack = $back
-  $script:NewForward = $forward
-  Ok "The mod will use $back and $forward. Check them in a session with /read-from-top."
-  return $true
+}
+
+# Asks for both shortcuts, Enter keeping the ones in brackets. Sets Back and
+# Forward, and NewBack and NewForward when they differ from what is set.
+function Choose-Shortcuts {
+  while ($true) {
+    $back = Read-Shortcut 'Jump back   ' $script:Back
+    $forward = Read-Shortcut 'Jump forward' $script:Forward
+    if ($back -ne $forward) { break }
+    Bad "Both are ${back}: choose two different shortcuts."
+  }
+  $script:Back = $back
+  $script:Forward = $forward
+  if ($back -eq $script:CurBack -and $forward -eq $script:CurForward) {
+    $script:NewBack = $null
+    $script:NewForward = $null
+    Ok "Shortcuts: $back / $forward"
+  } else {
+    $script:NewBack = $back
+    $script:NewForward = $forward
+    Ok "The mod will use $back / $forward (saved in step 4)."
+  }
 }
 
 Write-Host 'read-from-top installer' -ForegroundColor White
@@ -152,49 +175,8 @@ if ($settingsOk) {
 
 # ---------------------------------------------------------------- 3. Shortcuts
 
-Section '3. Shortcuts (Alt+Up / Alt+Down)'
-$interactive = -not $Check
-try { [void][Console]::KeyAvailable } catch { $interactive = $false }
-if (-not $interactive) {
-  Warn 'Not tested: the key test needs an interactive console (run without -Check).'
-} else {
-  Write-Host '    Press Alt+Up now (or wait 10 seconds to skip) ... ' -NoNewline
-  while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-  $key = $null
-  $deadline = (Get-Date).AddSeconds(10)
-  while ((Get-Date) -lt $deadline) {
-    if ([Console]::KeyAvailable) { $key = [Console]::ReadKey($true); break }
-    Start-Sleep -Milliseconds 50
-  }
-  Write-Host ''
-  $keyFailed = $false
-  if ($null -eq $key) {
-    if (Ask 'Nothing arrived. Did you press Alt+Up?') {
-      Bad 'Alt+Up does not reach programs in this terminal.'
-      $keyFailed = $true
-    } else {
-      Warn 'Test skipped.'
-    }
-  } elseif ($key.Key -eq [ConsoleKey]::UpArrow -and ($key.Modifiers -band [ConsoleModifiers]::Alt)) {
-    Ok 'Alt+Up arrives as Meta+Up.'
-  } elseif ($key.Key -eq [ConsoleKey]::UpArrow) {
-    Bad 'Alt+Up arrives as a plain Up: something takes the Alt key.'
-    $keyFailed = $true
-  } else {
-    Bad "Alt+Up arrives as something else ($($key.Modifiers) $($key.Key))."
-    $keyFailed = $true
-  }
-  if ($keyFailed) {
-    Info 'Windows Terminal and the VS Code terminal send Alt+Up as it is. When it does not arrive,'
-    Info 'a key binding of the terminal, the IDE or another tool takes it: free the key there,'
-    Info 'or choose other shortcuts.'
-    if (-not (Choose-Shortcuts)) { $script:Failed = $true }
-  }
-}
-
-# ---------------------------------------------------------------- 4. Load the mod
-
-Section '4. Load the mod automatically'
+Section '3. Shortcuts'
+# The mod's list entry, read here so the shortcuts it has now can be shown.
 $installed = $null
 try {
   $list = (& $ClaudeBin plugin list --json 2>$null) -join "`n" | ConvertFrom-Json -ErrorAction Stop
@@ -203,6 +185,64 @@ try {
     if ($plugin.id -like "$ModName@*") { $installed = $plugin; break }
   }
 } catch { $installed = $null }
+$script:CurBack = $null
+$script:CurForward = $null
+if ($installed -and $settingsOk -and $data) {
+  $configs = $data.PSObject.Properties['pluginConfigs']
+  if ($configs -and $configs.Value -is [pscustomobject]) {
+    $entry = $configs.Value.PSObject.Properties[$installed.id]
+    if ($entry -and $entry.Value.options) {
+      $script:CurBack = [string]$entry.Value.options.backKey
+      $script:CurForward = [string]$entry.Value.options.forwardKey
+    }
+  }
+}
+if (-not $script:CurBack -or -not (Test-Shortcut $script:CurBack)) { $script:CurBack = 'meta+up' }          # the mod's defaults
+if (-not $script:CurForward -or -not (Test-Shortcut $script:CurForward)) { $script:CurForward = 'meta+down' }
+$script:Back = $script:CurBack
+$script:Forward = $script:CurForward
+
+$interactive = -not $Check
+try { [void][Console]::KeyAvailable } catch { $interactive = $false }
+if (-not $interactive) {
+  Ok "Shortcuts: $($script:Back) / $($script:Forward)"
+  if (Test-UsesMeta $script:Back $script:Forward) {
+    Warn 'Not tested whether Alt+Up arrives: that needs an interactive console (run without -Check).'
+  }
+} else {
+  Info 'meta is the Alt key. Press Enter to keep a shortcut, or type another, such as ctrl+shift+up.'
+  Choose-Shortcuts
+  $keyFailed = $false
+  if (Test-UsesMeta $script:Back $script:Forward) {
+    Write-Host '    Test: press Alt+Up once, to see whether this terminal passes it on (Enter skips) ' -NoNewline
+    while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+    $key = [Console]::ReadKey($true)   # waits as long as it takes; Ctrl+C stops the installer
+    Write-Host ''
+    if ($key.Key -eq [ConsoleKey]::Enter) {
+      Warn 'Test skipped. In a session, press Alt+Up once and run /read-from-top to see it there.'
+    } elseif ($key.Key -eq [ConsoleKey]::UpArrow -and ($key.Modifiers -band [ConsoleModifiers]::Alt)) {
+      Ok 'Alt+Up arrives as Meta+Up.'
+    } elseif ($key.Key -eq [ConsoleKey]::UpArrow) {
+      Bad 'Alt+Up arrives as a plain Up: something takes the Alt key.'
+      $keyFailed = $true
+    } else {
+      Bad "Alt+Up arrives as something else ($($key.Modifiers) $($key.Key))."
+      $keyFailed = $true
+    }
+  }
+  if ($keyFailed) {
+    Info 'Windows Terminal and the VS Code terminal send Alt+Up as it is. When it does not arrive,'
+    Info 'a key binding of the terminal, the IDE or another tool takes it: free the key there,'
+    Info 'or choose other shortcuts.'
+    Info 'Other shortcuts, without Alt (Enter keeps these; a key Windows takes for itself does not work either):'
+    Choose-Shortcuts
+    if (Test-UsesMeta $script:Back $script:Forward) { $script:Failed = $true }
+  }
+}
+
+# ---------------------------------------------------------------- 4. Load the mod
+
+Section '4. Load the mod automatically'
 $justInstalled = $false
 $modLoads = $false   # set once the mod is installed for the user and enabled
 
@@ -259,6 +299,8 @@ if ($script:NewBack -and $installed -and -not $justInstalled -and $settingsOk) {
   Write-Settings $data
   Ok "Shortcuts saved in $Settings."
   $script:Changed = $true
+} elseif ($script:NewBack -and -not $installed) {
+  Warn 'The shortcuts are not saved: the mod is not installed. Set them in /config: backKey and forwardKey.'
 }
 if ($modLoads) { Info 'Start Claude Code without --plugin-dir for this folder: the mod loads by itself.' }
 

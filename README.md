@@ -91,7 +91,7 @@ The installer checks each requirement and asks before it changes anything:
 |---|---|
 | Claude Code is installed, and its version | (warns when older than the tested version) |
 | `"tui": "fullscreen"` in the settings | set it (inside tmux it also warns that tmux starts the classic view) |
-| Option+↑ or Alt+↑ arrives as Meta+↑ (you press the key once) | in Zed on a Mac: set `option_as_meta`; elsewhere it names what to change, or lets you choose other shortcuts |
+| The shortcuts: it shows them, Enter keeps them, or you type others (`ctrl+shift+up`). With Option or Alt in them, it asks you to press Option+↑ or Alt+↑ once, to see that it arrives as Meta+↑ (Enter skips the test) | in Zed on a Mac: set `option_as_meta`; elsewhere it names what to change, or lets you choose shortcuts without Option or Alt |
 | The mod starts with Claude Code | install it: `claude plugin install read-from-top --marketplace <folder>` |
 
 Each file it changes is backed up first (`*.bak-read-from-top-<time>`). Run it again at any time: when all is in place, it changes nothing. `install.sh --check` and `install.ps1 -Check` only check.
