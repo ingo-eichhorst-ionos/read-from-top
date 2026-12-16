@@ -2,6 +2,8 @@
 
 A mod for Claude Code: read long replies from the top. It jumps to the start of a reply, so you do not have to scroll up after a long answer.
 
+![The ↑ top button and Alt+↑ / Alt+↓ in a Claude Code session](docs/demo.gif)
+
 ## Features
 
 | Control | Effect |
@@ -214,6 +216,8 @@ claude plugin test ~/claude-mods/read-from-top
 ```
 
 The installers were tested in Docker against a real Claude Code (2.1.348): `install.sh` under bash 5 on Debian 12, once each with jq, with only python3 and with only node as the JSON tool; `install.ps1` in PowerShell 7 on Linux. The runs covered a fresh install, a rerun, a disabled mod, a mod installed for one project, other shortcuts, a key that does not arrive, and a `settings.json` that is not valid JSON. After the install, `claude -p "/read-from-top"` without `--plugin-dir` loaded the mod. The key test ran on a pseudo terminal, not in a real terminal. On macOS, `install.sh` ran under bash 3.2 against a stand-in for `claude`. Not tested: Windows itself, Windows PowerShell 5.1.
+
+The mod itself was also run in a real Claude Code session (2.1.348, fullscreen view) on a terminal emulator in Docker, driven by keys and a mouse click: the button shows under a long reply, a click on it and Alt+↑ / Alt+↓ jump as described above, and `/read-from-top` sees the shortcuts arrive. `docs/demo/record.sh` repeats that run and records `docs/demo.gif`; the long reply in it comes from a demo transcript, as the container is not logged in.
 
 ## Customize
 
