@@ -40,6 +40,11 @@ describe('parseKey', () => {
     expect(parseKey('meta+')).toHaveProperty('error')
   })
 
+  test('reads space as ui.key spells it', async () => {
+    expect(spec('ctrl+space')).toMatchObject({ key: 'space', ctrl: true, label: 'Ctrl+Space' })
+    expect(matches(spec('ctrl+space'), { key: 'space', ctrl: true })).toBe(true)
+  })
+
   test('refuses the keys Claude Code keeps', async () => {
     expect(parseKey('ctrl+c')).toHaveProperty('error')
   })

@@ -55,7 +55,12 @@ export function estimateRows(text: string, columns: number): number {
 export class Anchors {
   readonly list: Anchor[] = []
   private readonly byId = new Map<string, Anchor>()
-  private readonly starts = new Map<string, string>()
+  private starts = new ReplyStarts()
+  /**
+   * Rows found to be history the mod missed (drawn before it loaded): never
+   * added later either, as their place among the known rows is not known.
+   */
+  private readonly missed = new Set<string>()
   /** The anchor the last jump landed on; undefined while at the foot. */
   cursor: number | undefined
   /** A jump was sent and the terminal has not yet re-reported its target. */
@@ -75,17 +80,24 @@ export class Anchors {
   private knowsBeginning = true
   /** The view was paged up above every row the mod knows. */
   private isAboveKnown = false
+  /**
+   * A jump left the foot and the terminal has not said so yet: until it does,
+   * `isScrolledBack` still tells where the view was before the jump.
+   */
+  private isMoveUnreported = false
 
   /**
    * Records a row as it is drawn, or its new place in view as it scrolls.
    *
-   * A row first drawn on screen while the transcript is scrolled back is
-   * history the mod missed (drawn before it loaded) coming into view: it is
-   * not added, as its place among the known rows is not known.
+   * A row the mod has not seen is new output, or history it missed (drawn
+   * before it loaded) drawn again: coming into view while the transcript is
+   * scrolled back, or out of view at its foot while every row is drawn again
+   * (`isRedraw`: a resize). Such a row is not added, as its place among the
+   * known rows is not known.
    *
    * @returns whether the row was added
    */
-  note(id: string, kind: Anchor['kind'], seen: Seen | null | undefined): boolean {
+  note(id: string, kind: Anchor['kind'], seen: Seen | null | undefined, isRedraw = false): boolean {
     if (isProvisional(id)) return false
     const known = this.byId.get(id)
     if (known) {
@@ -102,7 +114,15 @@ export class Anchors {
       }
       return false
     }
-    if (seen && this.isScrolledBack === true) return false
+    if (this.missed.has(id)) return false
+    const isAtFoot = this.isScrolledBack === false && !this.isMoveUnreported
+    const isHistory =
+      (seen && this.isScrolledBack === true) || (seen === null && isAtFoot && isRedraw)
+    if (isHistory) {
+      if (this.missed.size >= MAX_ANCHORS * 4) this.missed.clear()
+      this.missed.add(id)
+      return false
+    }
 
     this.push({ id, kind, seen })
     // New output: the next jump starts from the newest row again.
@@ -125,6 +145,8 @@ export class Anchors {
   restore(saved: SavedAnchors): void {
     const since = this.list.splice(0)
     this.byId.clear()
+    // Before the rows: one trimmed off below says the beginning is not known.
+    this.knowsBeginning = saved.knowsBeginning
     for (const { id, kind } of saved.anchors) {
       if (!isProvisional(id) && !this.byId.has(id)) this.push({ id, kind, seen: undefined })
     }
@@ -133,7 +155,6 @@ export class Anchors {
       if (known) known.seen = anchor.seen
       else this.push(anchor)
     }
-    this.knowsBeginning = saved.knowsBeginning
     this.reset()
   }
 
@@ -141,7 +162,8 @@ export class Anchors {
   clear(): void {
     this.list.splice(0)
     this.byId.clear()
-    this.starts.clear()
+    this.starts = new ReplyStarts()
+    this.missed.clear()
     this.knowsBeginning = true
     this.reset()
   }
@@ -166,6 +188,7 @@ export class Anchors {
   /** What the terminal says of the view: scrolled back, or at its foot. */
   scrolledBack(isScrolledBack: boolean | undefined): void {
     this.isScrolledBack = isScrolledBack
+    this.isMoveUnreported = false
     if (isScrolledBack === true) this.isAtBottom = false
     // Back at the foot: the next jump starts from the newest row again.
     if (isScrolledBack === false) this.reset()
@@ -173,17 +196,12 @@ export class Anchors {
 
   /**
    * The first block of the reply a block belongs to, fixed when first seen:
-   * a block without the bullet belongs to the newest reply drawn before it.
+   * a block without the bullet belongs to the reply whose first block was
+   * drawn last before it (not the newest target: after a restore, that is the
+   * conversation's last reply).
    */
   startOf(id: string, isFirstOfReply: boolean): string {
-    const known = this.starts.get(id)
-    if (known !== undefined) return known
-
-    const newest = this.list.findLast(a => a.kind === 'reply')
-    const start = isFirstOfReply || newest === undefined ? id : newest.id
-    if (this.starts.size >= MAX_ANCHORS * 4) this.starts.clear()
-    this.starts.set(id, start)
-    return start
+    return this.starts.startOf(id, isFirstOfReply)
   }
 
   indexOf(id: string): number {
@@ -222,12 +240,14 @@ export class Anchors {
     this.isAtTop = false
     this.isAtBottom = false
     this.edgePending = undefined
+    this.isMoveUnreported = true
   }
 
   /** The view was paged up above the rows the mod knows. */
   pagedUp(): void {
     this.reset()
     this.isAboveKnown = true
+    this.isMoveUnreported = true
   }
 
   /** The view was sent to an end of the transcript. */
@@ -236,6 +256,7 @@ export class Anchors {
     this.isAtTop = edge === 'top'
     this.isAtBottom = edge === 'bottom'
     this.edgePending = edge
+    this.isMoveUnreported = edge === 'top'
   }
 
   /** Forgets the walk: the next jump starts from the newest row. */
@@ -246,6 +267,7 @@ export class Anchors {
     this.isAtBottom = false
     this.edgePending = undefined
     this.isAboveKnown = false
+    this.isMoveUnreported = false
   }
 
   /**
@@ -271,9 +293,10 @@ export class Anchors {
    * transcript; at the foot, nowhere.
    */
   forward(): Target {
+    // Just sent up, the view has left the foot, whatever was last said.
     const isAtFoot =
-      this.isScrolledBack === false ||
-      (this.isScrolledBack === undefined && this.isAtBottom)
+      !this.isMoveUnreported &&
+      (this.isScrolledBack === false || (this.isScrolledBack === undefined && this.isAtBottom))
     if (isAtFoot) return { to: 'none', why: 'bottom' }
 
     const index = this.indexBelow()
@@ -283,6 +306,7 @@ export class Anchors {
   private indexAbove(): number {
     // Sent to the top a moment ago: what was reported in view is stale.
     if (this.edgePending === 'top' || this.isAboveKnown) return -1
+    if (this.edgePending === 'bottom') return this.list.length - 1
     if (this.isPending && this.cursor !== undefined) return this.cursor - 1
 
     const top = this.shown('first')
@@ -302,7 +326,9 @@ export class Anchors {
    */
   private indexBelow(): number {
     if (this.edgePending === 'bottom') return this.list.length
-    if (this.isAboveKnown) return 0
+    if (this.edgePending === 'top' || this.isAboveKnown) return 0
+    // Pressed again before the terminal re-reported: walk on from the jump.
+    if (this.isPending && this.cursor !== undefined) return this.cursor + 1
     const bottom = this.shown('last')
     if (bottom !== undefined) return bottom.index + 1
     // Nothing reported in view: walk on from the last jump, or go to the foot.
@@ -322,9 +348,11 @@ export class Anchors {
 }
 
 /**
- * Where each reply starts, for a surface whose rows are not jump targets (the
- * desktop app, VS Code, the mobile app): a block without the bullet belongs to
- * the newest reply drawn before it, fixed when first seen.
+ * Where each reply starts: a block without the bullet belongs to the reply
+ * whose first block was drawn last before it, fixed when first seen. The
+ * terminal's jump targets keep one; so does each other surface (the desktop
+ * app, VS Code, the mobile app) and each agent's transcript, whose rows are
+ * no jump targets.
  */
 export class ReplyStarts {
   private readonly starts = new Map<string, string>()
@@ -333,8 +361,9 @@ export class ReplyStarts {
   startOf(id: string, isFirstOfReply: boolean): string {
     const known = this.starts.get(id)
     if (known !== undefined) return known
-    const start = isFirstOfReply || this.newest === undefined ? id : this.newest
+    // First sight only: a scroll draws older first blocks again.
     if (isFirstOfReply) this.newest = id
+    const start = isFirstOfReply || this.newest === undefined ? id : this.newest
     if (this.starts.size >= MAX_ANCHORS * 4) this.starts.clear()
     this.starts.set(id, start)
     return start

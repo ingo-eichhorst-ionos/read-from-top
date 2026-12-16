@@ -1,15 +1,12 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { Anchors, estimateRows, ReplyStarts } from './anchors'
-import { COMMAND, checkReport } from './check'
+import { COMMAND, checkReport, PASSING_DENIALS, refusesScrolling } from './check'
 import { pickHint } from './hints'
 import { DEFAULT_BACK, DEFAULT_FORWARD, type KeySpec, labelOf, matches, parseKey } from './keys'
 
 /** A reply at least this many rows tall (or half the screen) gets the button. */
 const MIN_ROWS_FOR_BUTTON = 15
-
-/** Refusals that say nothing about the row itself: it may still be drawn. */
-const PASSING_DENIALS = /not person-initiated|moved meanwhile|no-surface/
 
 /** How long a key press waits to hear whether its jump moved the view. */
 const JUMP_WAIT_MS = 25
@@ -36,10 +33,46 @@ const refusedOn = new Set<string>()
 /** The surfaces other than the terminal that accepted a jump of the button. */
 const acceptedOn = new Set<string>()
 
-/** Where each reply starts, per surface other than the terminal. */
-const remoteStarts = new Map<string, ReplyStarts>()
+/**
+ * Where each reply starts, per surface other than the terminal, and per
+ * agent's transcript the terminal shows.
+ */
+const otherStarts = new Map<string, ReplyStarts>()
+
+function startsFor(key: string): ReplyStarts {
+  let starts = otherStarts.get(key)
+  if (starts === undefined) otherStarts.set(key, (starts = new ReplyStarts()))
+  return starts
+}
+
+/**
+ * The agent whose transcript the terminal shows, opened from the tasks list;
+ * undefined while it shows the main conversation, the one the targets are of.
+ */
+let viewedAgent: string | undefined
 
 let saving: Timer | undefined
+
+/** A conversation's targets are being taken back: a save now would undo it. */
+let restoring = 0
+
+/** The terminal's width last drawn at, and until when a resize redraws rows. */
+let lastColumns: number | undefined
+let redrawUntil = 0
+
+/**
+ * Whether the terminal is drawing every row again: a change of width does so
+ * once the resize settles, rows the mod never saw (history from before it
+ * loaded) among them.
+ */
+function isRedrawing(viewport: { columns: number } | undefined): boolean {
+  const now = Date.now()
+  if (viewport !== undefined) {
+    if (lastColumns !== undefined && viewport.columns !== lastColumns) redrawUntil = now + 2000
+    lastColumns = viewport.columns
+  }
+  return now < redrawUntil
+}
 
 /**
  * Keeps the jump targets with the conversation soon after a row is added: a
@@ -52,6 +85,10 @@ function scheduleSave($: EngineInterface): void {
   try {
     saving = $.clock.after(500, () => {
       saving = undefined
+      if (restoring > 0) {
+        scheduleSave($)
+        return
+      }
       void $.state.set(SAVED, anchors.snapshot(), { lasts: 'transcript' })
     })
   } catch {
@@ -65,11 +102,34 @@ function scheduleSave($: EngineInterface): void {
  * drawing the mod sees. So the targets are the ones kept with it, if any.
  */
 async function takeBack($: EngineInterface, isNew: boolean): Promise<void> {
+  // A save still due is of the conversation shown before: it would overwrite
+  // the targets kept with this one.
+  saving?.cancel()
+  saving = undefined
   anchors.clear()
   // A new conversation is seen from its start; another one may not be.
   anchors.sawBeginning(isNew)
-  const { value: saved } = await $.state.get(SAVED)
-  if (saved) anchors.restore(saved)
+  await restoreSaved($)
+}
+
+/** Takes back the targets kept with the conversation, holding saves meanwhile. */
+async function restoreSaved($: EngineInterface): Promise<boolean> {
+  restoring++
+  try {
+    const { value: saved } = await $.state.get(SAVED)
+    if (saved) anchors.restore(saved)
+    return saved !== undefined
+  } finally {
+    restoring--
+  }
+}
+
+/** Writes a save that is due now, before the conversation is swapped. */
+async function flushSave($: EngineInterface): Promise<void> {
+  if (saving === undefined) return
+  saving.cancel()
+  saving = undefined
+  await $.state.set(SAVED, anchors.snapshot(), { lasts: 'transcript' })
 }
 
 /**
@@ -165,10 +225,7 @@ export const register: Register = (on, options) => {
     } catch {
       // An older build without commands: the mod works without the check.
     }
-    const { value: saved } = await $.state.get(SAVED)
-    if (saved) {
-      anchors.restore(saved)
-    } else {
+    if (!(await restoreSaved($))) {
       const rows = await $.session.messages({ last: 1 })
       anchors.sawBeginning(Array.isArray(rows) && rows.length === 0)
     }
@@ -177,8 +234,14 @@ export const register: Register = (on, options) => {
   })
 
   // A /clear starts an empty conversation, which the mod sees from its start.
-  // Nothing is written: the targets kept with the old one stay with it.
-  on('session.end', ($, e, next) => {
+  // A save still due goes to the conversation ending; the targets kept with
+  // it stay with it.
+  on('session.end', async ($, e, next) => {
+    try {
+      await flushSave($)
+    } catch {
+      // Not kept: the conversation's last rows are found again as drawn.
+    }
     if (e.reason === 'clear') anchors.clear()
     return next(e)
   })
@@ -186,9 +249,18 @@ export const register: Register = (on, options) => {
   // Another conversation is shown now, or this one rewound.
   // A failure here must not hold up the swap: it then passes as it would.
   on('session.load', async ($, e, next) => {
+    // A save still due is of the conversation shown now: written before the
+    // swap, it cannot land on the one loaded.
+    try {
+      await flushSave($)
+    } catch {
+      // Not kept: its last rows are found again as drawn.
+    }
     const loaded = await next(e)
     if (loaded.id !== undefined) {
-      await takeBack($, e.id === undefined && e.messages === undefined)
+      // A new session (no id), or a /clear (no id, no rows).
+      const isNew = e.id === undefined && (e.messages === undefined || e.messages.length === 0)
+      await takeBack($, isNew)
     }
     return loaded
   }).catch(($, e, next) => next(e))
@@ -208,18 +280,20 @@ export const register: Register = (on, options) => {
     const surface: string = e.surface
     const isTerminal = surface === 'terminal'
     let start: string
-    if (isTerminal) {
-      if (e.props.isFirstOfReply && anchors.note(e.requestId, 'reply', e.props.onScreen)) {
+    if (isTerminal && viewedAgent === undefined) {
+      const isRedraw = isRedrawing(e.viewport)
+      if (e.props.isFirstOfReply && anchors.note(e.requestId, 'reply', e.props.onScreen, isRedraw)) {
         scheduleSave($)
       }
       start = anchors.startOf(e.requestId, e.props.isFirstOfReply)
+    } else if (isTerminal) {
+      // An agent's transcript: its rows are not the conversation's targets.
+      start = startsFor(`agent:${viewedAgent}`).startOf(e.requestId, e.props.isFirstOfReply)
     } else {
       // Another surface counts what is in view in its own units, and may draw
       // the session at the same time as the terminal: it keeps its own starts
       // and never touches the terminal's jump targets.
-      let starts = remoteStarts.get(surface)
-      if (starts === undefined) remoteStarts.set(surface, (starts = new ReplyStarts()))
-      start = starts.startOf(e.requestId, e.props.isFirstOfReply)
+      start = startsFor(surface).startOf(e.requestId, e.props.isFirstOfReply)
     }
 
     // The terminal scrolls its transcript only in the fullscreen view. Off the
@@ -268,17 +342,27 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
     const kind = e.props.origin.kind
     const isPrompt = kind === 'composer' || kind === 'bridge'
-    if (e.surface === 'terminal' && isPrompt && anchors.note(e.requestId, 'prompt', e.props.onScreen)) {
+    const isMain = e.surface === 'terminal' && viewedAgent === undefined
+    const isRedraw = isMain && isRedrawing(e.viewport)
+    if (isMain && isPrompt && anchors.note(e.requestId, 'prompt', e.props.onScreen, isRedraw)) {
       scheduleSave($)
     }
     return next(e)
   })
 
-  // The band above the prompt is told whether the transcript is scrolled back
-  // from its foot, and asked again as that flips. Read it; draw no row.
+  // The band above the prompt is told which transcript is on screen (the
+  // main conversation's or an agent's) and whether it is scrolled back from
+  // its foot, and asked again as either changes. Read it; draw no row.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     if (e.surface === 'terminal') {
-      anchors.scrolledBack(e.props.view.isScrolledBack)
+      const agent = e.props.view.agentId
+      if (agent !== viewedAgent) {
+        viewedAgent = agent
+        anchors.reset()
+      }
+      // An agent's transcript scrolls on its own: the targets' view is not it.
+      if (agent === undefined) anchors.scrolledBack(e.props.view.isScrolledBack)
+      isRedrawing(e.viewport)
       if (e.viewport !== undefined) isFullscreen = e.viewport.isFullscreen
     }
     return next(e)
@@ -303,6 +387,9 @@ export const register: Register = (on, options) => {
       const isBack = matches(back, e)
       if (!isBack && !matches(forward, e)) return next(e)
       hasSeenKey = true
+      // In an agent's transcript the targets, the conversation's rows, are not
+      // drawn: the keys go on as they would.
+      if (viewedAgent !== undefined) return next(e)
       if (isFullscreen === false) {
         // Outside the fullscreen view the terminal scrolls, not Claude Code.
         if (!hasSaidFullscreen) {
@@ -373,6 +460,10 @@ export const register: Register = (on, options) => {
  * A press of the button on a surface other than the terminal: scrolls the
  * reply's start into view. Where the surface refuses, the button is hidden
  * there from now on, so it does not stay as a control that does nothing.
+ *
+ * A refusal for the moment (the app detached, the view moved meanwhile) or
+ * for this row alone (on a surface that took a jump before, so it can) only
+ * says so: the button stays.
  */
 async function jumpOff($: EngineInterface, id: string, surface: string): Promise<void> {
   let deny: string | undefined
@@ -386,6 +477,10 @@ async function jumpOff($: EngineInterface, id: string, surface: string): Promise
     return
   }
   if (/moved meanwhile/.test(deny)) return
+  if (!refusesScrolling(deny, acceptedOn.has(surface))) {
+    $.ui.toast(`Jump failed: ${deny}`)
+    return
+  }
   refusedOn.add(surface)
   $.ui.toast(`This app did not let the mod scroll (${deny}). The ↑ top button is hidden here.`)
 }

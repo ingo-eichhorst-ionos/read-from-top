@@ -31,12 +31,11 @@ const ALIASES: Record<string, string> = {
   enter: 'return',
   esc: 'escape',
   del: 'delete',
-  space: ' ',
 }
 
 const SPECIAL = new Set([
   'up', 'down', 'left', 'right', 'pageup', 'pagedown', 'home', 'end',
-  'return', 'tab', 'escape', 'backspace', 'delete', ' ',
+  'return', 'tab', 'escape', 'backspace', 'delete', 'space',
 ])
 
 const GLYPHS: Record<string, string> = {
@@ -46,7 +45,7 @@ const GLYPHS: Record<string, string> = {
   right: '→',
   pageup: 'PageUp',
   pagedown: 'PageDown',
-  ' ': 'Space',
+  space: 'Space',
 }
 
 /**

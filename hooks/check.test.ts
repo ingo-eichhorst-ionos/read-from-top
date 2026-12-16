@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { checkReport } from './check'
+import { checkReport, refusesScrolling } from './check'
 
 const base = {
   platform: 'macos',
@@ -65,4 +65,13 @@ describe('the check command', () => {
     expect(text).toContain('No surface draws this session')
     expect(text).not.toContain('✘')
   })
+})
+
+test('a refused jump hides the button only where the app never let the mod scroll', async () => {
+  expect(refusesScrolling('no implementation for ui.scroll', false)).toBe(true)
+  // For the moment: the app detached, or the press was not taken as the person's.
+  expect(refusesScrolling('no-surface', false)).toBe(false)
+  expect(refusesScrolling('not person-initiated', false)).toBe(false)
+  // About the row: the app took a jump before.
+  expect(refusesScrolling('that row is not drawn', true)).toBe(false)
 })

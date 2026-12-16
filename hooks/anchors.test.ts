@@ -73,10 +73,13 @@ describe('forward', () => {
   test('inside the last reply goes to the foot, not to a row already in view', async () => {
     // Jumped up to r1; the prompt and the short reply below it are in view.
     const a = new Anchors()
+    a.note('r1', 'reply', null)
+    a.note('p2', 'prompt', null)
+    a.note('r2', 'reply', null)
+    a.landed(0)
     a.note('r1', 'reply', rows(0, 30))
     a.note('p2', 'prompt', rows(0, 2))
     a.note('r2', 'reply', rows(0, 5))
-    a.landed(0)
     expect(a.forward()).toEqual({ to: 'bottom' })
   })
 
@@ -106,6 +109,38 @@ describe('forward', () => {
     a.scrolledBack(true)
     expect(a.forward()).toEqual({ to: 'bottom' })
   })
+
+  test('pressed right after jumps up, before the terminal re-reports, walks on from the last', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    a.landed(3)
+    a.landed(2)
+    expect(a.forward()).toEqual({ to: 'anchor', index: 3 })
+  })
+
+  test('right after going to the top, goes to the first row', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    a.wentTo('top')
+    expect(a.forward()).toEqual({ to: 'anchor', index: 0 })
+  })
+
+  test('right after a page up above the known rows, goes to the first row', async () => {
+    const a = session()
+    a.sawBeginning(false)
+    a.scrolledBack(false)
+    a.pagedUp()
+    expect(a.forward()).toEqual({ to: 'anchor', index: 0 })
+  })
+})
+
+test('back right after going to the foot starts from the newest row, not from what was in view', async () => {
+  const a = new Anchors()
+  a.note('r1', 'reply', rows(0, 30))
+  a.note('p2', 'prompt', null)
+  a.note('r2', 'reply', null)
+  a.wentTo('bottom')
+  expect(a.back()).toEqual({ to: 'anchor', index: 2 })
 })
 
 test('new output starts the walk over from the newest row', async () => {
@@ -180,6 +215,82 @@ describe('a reload of the mod', () => {
     // A new reply drawn below the view while scrolled back still is.
     expect(a.note('new', 'reply', null)).toBe(true)
     expect(a.list.map(anchor => anchor.id)).toEqual(['p1', 'r1', 'p2', 'r2', 'new'])
+  })
+
+  test('history the mod missed, drawn again off view at the foot (a resize), is not added', async () => {
+    const a = new Anchors()
+    a.sawBeginning(false)
+    a.scrolledBack(false)
+    a.note('p7', 'prompt', rows(0, 2))
+    a.note('r7', 'reply', rows(0, 20))
+    expect(a.note('r6', 'reply', null, true)).toBe(false)
+    expect(a.note('p6', 'prompt', null, true)).toBe(false)
+    expect(a.list.map(anchor => anchor.id)).toEqual(['p7', 'r7'])
+  })
+
+  test('new output drawn off view at the foot, outside a redraw, is added', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    expect(a.note('r3', 'reply', null)).toBe(true)
+  })
+
+  test('a missed row that came into view is not added when it leaves it either', async () => {
+    const a = session()
+    a.scrolledBack(true)
+    expect(a.note('old', 'reply', rows(0, 10))).toBe(false)
+    expect(a.note('old', 'reply', null)).toBe(false)
+    expect(a.indexOf('old')).toBe(-1)
+  })
+
+  test('new output below the view right after a jump up is added', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    a.landed(1)
+    expect(a.note('r3', 'reply', null)).toBe(true)
+  })
+
+  test('new output at the foot is added', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    expect(a.note('p3', 'prompt', rows(0, 2))).toBe(true)
+    expect(a.note('r3', 'reply', undefined)).toBe(true)
+  })
+
+  test('restored past the most it keeps, does not claim the beginning it trimmed', async () => {
+    const anchors = Array.from({ length: 398 }, (_, i) => ({ id: `r${i}`, kind: 'reply' as const }))
+    const a = new Anchors()
+    for (let i = 0; i < 5; i++) a.note(`new${i}`, 'reply', undefined)
+    a.restore({ anchors, knowsBeginning: true })
+    expect(a.list).toHaveLength(400)
+    expect(a.list[0]?.id).toBe('r3')
+    a.landed(0)
+    expect(a.back()).toEqual({ to: 'pageUp' })
+  })
+
+  test('after a restore, a block without the bullet jumps to its own reply, not the last', async () => {
+    const a = new Anchors()
+    a.restore({
+      anchors: ['r1', 'r2', 'r3', 'r4', 'r5'].map(id => ({ id, kind: 'reply' as const })),
+      knowsBeginning: true,
+    })
+    expect(a.startOf('r1', true)).toBe('r1')
+    expect(a.startOf('r1-part2', false)).toBe('r1')
+  })
+
+  test('an older reply drawn again by a scroll does not take the next block of the newest', async () => {
+    const a = new Anchors()
+    expect(a.startOf('r1', true)).toBe('r1')
+    expect(a.startOf('r5', true)).toBe('r5')
+    expect(a.startOf('r1', true)).toBe('r1') // scrolled up while r5 streams
+    expect(a.startOf('r5-part2', false)).toBe('r5')
+  })
+
+  test('a jump that does not move the view leaves the foot as last told', async () => {
+    const a = session()
+    a.scrolledBack(false)
+    a.landed(3)
+    a.reset() // the jump was refused for the moment
+    expect(a.forward()).toEqual({ to: 'none', why: 'bottom' })
   })
 
   test('a /clear starts over, from a beginning the mod sees', async () => {

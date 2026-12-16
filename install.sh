@@ -65,11 +65,33 @@ backup() {
 # Runs a jq-style edit on a strict JSON file, with jq, python3 or node.
 # json_get <file> <key>...     prints the value at a key path, empty when missing
 # json_set <file> <key> <val>  sets a top-level string value
+# A python3 that runs: on a Mac without the Command Line Tools, /usr/bin/python3
+# is a stub that fails and opens the dialog that installs them.
+python_works() {
+  local path
+  path="$(command -v python3 2>/dev/null)" || return 1
+  if [ "$path" = /usr/bin/python3 ] && [ "$(uname -s)" = Darwin ] &&
+     ! xcode-select -p >/dev/null 2>&1; then
+    return 1
+  fi
+  python3 -I -c 'import json' >/dev/null 2>&1
+}
+
 JSON_TOOL=""
 if command -v jq >/dev/null 2>&1; then JSON_TOOL=jq
-elif command -v python3 >/dev/null 2>&1; then JSON_TOOL=python3
+elif python_works; then JSON_TOOL=python3
 elif command -v node >/dev/null 2>&1; then JSON_TOOL=node
 fi
+
+# replace_file <new> <file>  puts <new> in place of <file>. A symlink (dotfiles
+# kept by stow or chezmoi) is written through, so it stays a link.
+replace_file() {
+  if [ -L "$2" ]; then
+    if cat "$1" >"$2"; then rm -f "$1"; else rm -f "$1"; return 1; fi
+  else
+    mv "$1" "$2"
+  fi
+}
 
 json_get() {
   local file="$1"; shift
@@ -113,7 +135,7 @@ d[process.argv[2]]=process.argv[3]; console.log(JSON.stringify(d,null,2))' "$fil
     *) rm -f "$tmp"; return 1 ;;
   esac
   if [ $? -eq 0 ] && [ -s "$tmp" ]; then
-    mv "$tmp" "$file"
+    replace_file "$tmp" "$file"
   else
     rm -f "$tmp"; return 1
   fi
@@ -146,7 +168,7 @@ for (const k of path.slice(0,-1)) o=(o[k]??={}); o[path[path.length-1]]=v;
 console.log(JSON.stringify(d,null,2))' "$file" "$value" "$@" >"$tmp" ;;
     *) rm -f "$tmp"; return 1 ;;
   esac
-  if [ $? -eq 0 ] && [ -s "$tmp" ]; then mv "$tmp" "$file"; else rm -f "$tmp"; return 1; fi
+  if [ $? -eq 0 ] && [ -s "$tmp" ]; then replace_file "$tmp" "$file"; else rm -f "$tmp"; return 1; fi
 }
 
 # Compares two dotted versions: 0 when $1 >= $2.
@@ -279,7 +301,7 @@ zed_set_meta() {
     awk '!done && /^[[:space:]]*\{[[:space:]]*$/ {print; print "  \"terminal\": {"; print "    \"option_as_meta\": true"; print "  },"; done=1; next} {print}' \
       "$ZED_SETTINGS" >"$tmp"
   fi
-  if zed_has_meta_in "$tmp"; then mv "$tmp" "$ZED_SETTINGS"; else rm -f "$tmp"; return 1; fi
+  if zed_has_meta_in "$tmp"; then replace_file "$tmp" "$ZED_SETTINGS"; else rm -f "$tmp"; return 1; fi
 }
 zed_has_meta_in() { grep -Eq '"option_as_meta"[[:space:]]*:[[:space:]]*true' "$1"; }
 
@@ -494,6 +516,11 @@ if [ -n "$NEW_BACK" ] && [ -n "$INSTALLED" ] && [ -z "$JUST_INSTALLED" ]; then
   else
     bad "Could not save the shortcuts. Set them in /config: backKey and forwardKey."; FAILED=1
   fi
+elif [ -n "$NEW_BACK" ] && [ -n "$IN_DIRS" ]; then
+  # A mod loaded from a folder has no install id to keep its options under.
+  bad "The shortcuts are not saved: the mod loads from CLAUDE_CODE_PLUGIN_DIRS, not as an installed plugin."
+  info "Set them in a session with /config (backKey: $NEW_BACK, forwardKey: $NEW_FORWARD)."
+  FAILED=1
 elif [ -n "$NEW_BACK" ] && [ -z "$INSTALLED" ]; then
   warn "The shortcuts are not saved: the mod is not installed. Set them in /config: backKey and forwardKey."
 fi

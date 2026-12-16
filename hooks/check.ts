@@ -4,6 +4,19 @@
 /** The command's name, without its slash. */
 export const COMMAND = 'read-from-top'
 
+/** Refusals that say nothing about the row itself: it may still be drawn. */
+export const PASSING_DENIALS = /not person-initiated|moved meanwhile|no-surface/
+
+/**
+ * Whether a refused jump of the button says the app does not let mods scroll
+ * at all, so the button is hidden there. Not a refusal for the moment (the app
+ * detached, the view moved meanwhile), nor one on an app that took a jump
+ * before: that one is about the row (no longer drawn), not the app.
+ */
+export function refusesScrolling(deny: string, hasAccepted: boolean): boolean {
+  return !hasAccepted && !PASSING_DENIALS.test(deny)
+}
+
 const PLATFORM_NAMES: Record<string, string> = {
   macos: 'macOS',
   windows: 'Windows',
