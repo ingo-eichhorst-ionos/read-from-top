@@ -6,7 +6,7 @@ CAST = os.environ.get('CAST'); T0 = time.time(); events = []; marks = []
 pid, fd = pty.fork()
 if pid == 0:
     os.environ['TERM'] = 'xterm-256color'; os.environ['COLUMNS']=str(COLS); os.environ['LINES']=str(ROWS)
-    os.execvp('bash', ['bash', '-c', sys.argv[1]])
+    os.execvp('bash', ['bash', '-c', sys.argv[1]])  # NOSONAR: a test driver; running the given command is its job
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', ROWS, COLS, 0, 0))
 screen = pyte.Screen(COLS, ROWS); stream = pyte.ByteStream(screen)
 def pump(t):

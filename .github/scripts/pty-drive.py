@@ -14,7 +14,7 @@ command, steps = sys.argv[1], sys.argv[2:]
 pid, fd = pty.fork()
 if pid == 0:
     os.environ.setdefault('TERM', 'xterm-256color')
-    os.execvp('bash', ['bash', '-c', command])
+    os.execvp('bash', ['bash', '-c', command])  # NOSONAR: a test driver; running the given command is its job
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
 
 output = b''
