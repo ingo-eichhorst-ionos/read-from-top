@@ -1,6 +1,10 @@
 """Writes a demo session with one long reply: fixture.py <cwd> <session-id>."""
-import json, os, sys, uuid, datetime
+import datetime, json, os, re, sys, uuid
 cwd, sid = sys.argv[1], sys.argv[2]
+# Both name a file under ~/.claude/projects: accept only a plain absolute path and a UUID.
+if not re.fullmatch(r'(/[A-Za-z0-9._-]+)+', cwd) or '..' in cwd.split('/'):
+    sys.exit('cwd must be a plain absolute path')
+sid = str(uuid.UUID(sid))
 now = datetime.datetime(2026, 12, 16, 12, 0, tzinfo=datetime.timezone.utc)
 def stamp(i): return (now + datetime.timedelta(seconds=i)).isoformat().replace('+00:00', 'Z')
 base = dict(isSidechain=False, userType='external', entrypoint='cli', cwd=cwd, sessionId=sid, version='2.1.348', gitBranch='')

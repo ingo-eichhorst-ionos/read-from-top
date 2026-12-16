@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The version the mod is tested with. Install scripts are off; only Claude
+  # Code's own one runs, to fetch its binary.
+  CLAUDE_CODE_VERSION: 2.1.348
+
 jobs:
   windows:
     name: Windows (${{ matrix.shell }})
@@ -32,7 +37,8 @@ jobs:
 
       - name: Install Claude Code
         run: |
-          npm install -g @anthropic-ai/claude-code
+          npm install -g --ignore-scripts "@anthropic-ai/claude-code@$env:CLAUDE_CODE_VERSION"
+          node (Join-Path (npm root -g) '@anthropic-ai\claude-code\install.cjs')
           claude --version
           & $env:EXE -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
@@ -116,7 +122,8 @@ jobs:
 
       - name: Install Claude Code
         run: |
-          npm install -g @anthropic-ai/claude-code
+          npm install -g --ignore-scripts "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
           claude --version
           bash --version | head -1
 
