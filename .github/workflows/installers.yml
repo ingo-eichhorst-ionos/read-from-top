@@ -62,11 +62,13 @@ jobs:
         run: |
           & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1" -Check
           if ($LASTEXITCODE -ne 2) { Write-Error "exit $LASTEXITCODE, expected 2"; exit 1 }
+          exit 0   # the step would end with the installer's exit code
 
       - name: Install, answering yes
         run: |
           "y`ny`n" | & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1"
           if ($LASTEXITCODE -ne 0) { Write-Error "exit $LASTEXITCODE, expected 0"; exit 1 }
+          exit 0   # the step would end with the installer's exit code
 
       - name: Settings and plugin list after the install
         run: |
@@ -89,6 +91,7 @@ jobs:
         run: |
           & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1" -Check
           if ($LASTEXITCODE -ne 0) { Write-Error "exit $LASTEXITCODE, expected 0"; exit 1 }
+          exit 0   # the step would end with the installer's exit code
 
       - name: A session without --plugin-dir loads the mod
         working-directory: ${{ runner.temp }}
