@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { type KeySpec, matches, parseKey } from './keys'
+import { type KeySpec, labelOf, matches, parseKey } from './keys'
 
 const spec = (text: string) => parseKey(text) as KeySpec
 
@@ -20,6 +20,14 @@ describe('parseKey', () => {
   test('reads several modifiers, letters and aliases', async () => {
     expect(spec('ctrl+shift+k')).toMatchObject({ key: 'k', ctrl: true, shift: true, label: 'Ctrl+Shift+K' })
     expect(spec('meta+pgup')).toMatchObject({ key: 'pageup', label: 'Option+PageUp' })
+  })
+
+  test('names the meta key Option on a Mac and Alt on Windows and Linux', async () => {
+    expect(labelOf(spec('meta+up'), 'macos')).toBe('Option+↑')
+    expect(labelOf(spec('meta+up'), 'windows')).toBe('Alt+↑')
+    expect(labelOf(spec('meta+down'), 'linux')).toBe('Alt+↓')
+    expect(labelOf(spec('meta+down'), 'wsl')).toBe('Alt+↓')
+    expect(labelOf(spec('ctrl+shift+k'), 'windows')).toBe('Ctrl+Shift+K')
   })
 
   test('refuses a shortcut without a modifier, so the prompt keeps its keys', async () => {

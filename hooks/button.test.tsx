@@ -52,3 +52,42 @@ test('a block without the bullet jumps to its reply’s first block', async () =
   // fixed when first seen, not moved by a later reply
   expect(a.startOf('r1-part2', false)).toBe('r1')
 })
+
+// Off the terminal (desktop app, VS Code, mobile app) no key reaches a mod, so
+// the button is the way to jump. `isFullscreen` there says whether panes dock
+// (the mobile app reports false), not whether the conversation scrolls.
+for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+  test(`on ${surface}, a long reply ends in a button, with or without docked panes`, async $ => {
+    for (const viewport of [undefined, { columns: 60, rows: 30, isFullscreen: false }]) {
+      const ui = await $.ui.mount({ ...reply(LONG), surface, ...(viewport ? { viewport } : {}) })
+      expect(await ui.find({ key: 'jump-to-start' })).toBeDefined()
+      await ui.unmount()
+    }
+    const short = await $.ui.mount({ ...reply(SHORT), surface })
+    expect(await short.find({ key: 'jump-to-start' })).toBeUndefined()
+    await short.unmount()
+  })
+}
+
+test('where an app refuses the jump, the button says so once and is gone there', async ($, on) => {
+  const toasts: string[] = []
+  on('ui.toast', ($, e, next) => {
+    toasts.push(e.text)
+    return next(e)
+  })
+  // The test kit scrolls no conversation: every jump is refused, as an app
+  // that does not let mods scroll would.
+  const ui = await $.ui.mount({ ...reply(LONG), surface: 'vscode' })
+  await ui.press({ key: 'jump-to-start' })
+  await ui.unmount()
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain('hidden here')
+
+  const again = await $.ui.mount({ ...reply(LONG), surface: 'vscode' })
+  expect(await again.find({ key: 'jump-to-start' })).toBeUndefined()
+  await again.unmount()
+  // Another surface keeps its button.
+  const other = await $.ui.mount({ ...reply(LONG), surface: 'desktop' })
+  expect(await other.find({ key: 'jump-to-start' })).toBeDefined()
+  await other.unmount()
+})

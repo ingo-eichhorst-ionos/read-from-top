@@ -1,13 +1,13 @@
 {
   "name": "read-from-top",
-  "version": "0.5.0",
-  "description": "Read long replies from the top: a button under long replies and a shortcut (Option+Up by default) jump to a reply's start (again: earlier ones); a second shortcut (Option+Down) jumps forward and back to the bottom. Fullscreen TUI.",
+  "version": "0.6.0",
+  "description": "Read long replies from the top: a button under long replies jumps to a reply's start; in a terminal, Option/Alt+Up jumps back reply by reply and Option/Alt+Down forward. /read-from-top checks the setup. Terminal (fullscreen view), desktop app, VS Code, mobile.",
   "types": "./types/index.d.ts",
   "userConfig": {
     "backKey": {
       "type": "string",
       "title": "Jump back shortcut",
-      "description": "Jumps to the start of the last reply, then further back. Modifiers (ctrl, shift, meta; alt or option mean meta) joined by + and one key, e.g. meta+up, ctrl+shift+k, meta+pageup.",
+      "description": "Jumps to the start of the last reply, then further back. Modifiers (ctrl, shift, meta; meta is Option on a Mac and Alt elsewhere, also written alt or option) joined by + and one key, e.g. meta+up, ctrl+shift+k, meta+pageup.",
       "default": "meta+up"
     },
     "forwardKey": {

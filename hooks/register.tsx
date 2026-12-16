@@ -1,8 +1,9 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import { Anchors, estimateRows } from './anchors'
+import { Anchors, estimateRows, ReplyStarts } from './anchors'
+import { COMMAND, checkReport } from './check'
 import { pickHint } from './hints'
-import { DEFAULT_BACK, DEFAULT_FORWARD, type KeySpec, matches, parseKey } from './keys'
+import { DEFAULT_BACK, DEFAULT_FORWARD, type KeySpec, labelOf, matches, parseKey } from './keys'
 
 /** A reply at least this many rows tall (or half the screen) gets the button. */
 const MIN_ROWS_FOR_BUTTON = 15
@@ -23,6 +24,20 @@ const MAX_SKIPS = 3
 const SAVED = { plugin: 'read-from-top', key: 'saved' } as const
 
 const anchors = new Anchors()
+
+
+/**
+ * The surfaces other than the terminal (desktop app, VS Code, mobile app)
+ * where a jump of the button was refused: the button is not drawn there again
+ * until the mod reloads. Keys never reach a mod there, so the button is all.
+ */
+const refusedOn = new Set<string>()
+
+/** The surfaces other than the terminal that accepted a jump of the button. */
+const acceptedOn = new Set<string>()
+
+/** Where each reply starts, per surface other than the terminal. */
+const remoteStarts = new Map<string, ReplyStarts>()
 
 let saving: Timer | undefined
 
@@ -115,10 +130,16 @@ export const register: Register = (on, options) => {
   let forward = readShortcut(options.forwardKey, DEFAULT_FORWARD, problems)
   if (forward.key === back.key && forward.label === back.label) {
     const fallback = back.label === shortcut(DEFAULT_FORWARD).label ? DEFAULT_BACK : DEFAULT_FORWARD
-    problems.push(`Both shortcuts are ${back.label}. Using ${fallback} to jump forward.`)
+    problems.push(`Both shortcuts are the same. Using ${fallback} to jump forward.`)
     forward = shortcut(fallback)
   }
+  // How the hints name the shortcuts: Option on a Mac, Alt elsewhere. Known
+  // once the session says which platform it runs on.
   const labels = { back: back.label, forward: forward.label }
+  let platform: string | undefined
+  // Whether a shortcut reached the mod in this session: the terminal sends
+  // Option/Alt as Meta. The check command reports it.
+  let hasSeenKey = false
 
   // Whether the transcript is drawn in the fullscreen view, the one the mod
   // can scroll; said by each drawing. Elsewhere the keys go on as they would.
@@ -129,6 +150,21 @@ export const register: Register = (on, options) => {
   // before it. With none kept and a conversation already running, the mod
   // loaded into it and has not seen its first rows.
   on('session.start', async ($, e, next) => {
+    try {
+      platform = (await $.session.info()).platform
+    } catch {
+      platform = undefined
+    }
+    labels.back = labelOf(back, platform)
+    labels.forward = labelOf(forward, platform)
+    try {
+      await $.command.register({
+        name: COMMAND,
+        description: 'Check what read-from-top needs: fullscreen view, shortcuts, surfaces',
+      })
+    } catch {
+      // An older build without commands: the mod works without the check.
+    }
     const { value: saved } = await $.state.get(SAVED)
     if (saved) {
       anchors.restore(saved)
@@ -169,18 +205,34 @@ export const register: Register = (on, options) => {
   // Redrawn on a scroll, it reports where it sits in view. A long reply ends
   // in a button that scrolls back to where it starts.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.surface !== 'terminal') return next(e)
-    if (e.props.isFirstOfReply && anchors.note(e.requestId, 'reply', e.props.onScreen)) {
-      scheduleSave($)
+    const surface: string = e.surface
+    const isTerminal = surface === 'terminal'
+    let start: string
+    if (isTerminal) {
+      if (e.props.isFirstOfReply && anchors.note(e.requestId, 'reply', e.props.onScreen)) {
+        scheduleSave($)
+      }
+      start = anchors.startOf(e.requestId, e.props.isFirstOfReply)
+    } else {
+      // Another surface counts what is in view in its own units, and may draw
+      // the session at the same time as the terminal: it keeps its own starts
+      // and never touches the terminal's jump targets.
+      let starts = remoteStarts.get(surface)
+      if (starts === undefined) remoteStarts.set(surface, (starts = new ReplyStarts()))
+      start = starts.startOf(e.requestId, e.props.isFirstOfReply)
     }
-    const start = anchors.startOf(e.requestId, e.props.isFirstOfReply)
 
+    // The terminal scrolls its transcript only in the fullscreen view. Off the
+    // terminal, `isFullscreen` says whether panes dock, not whether the
+    // conversation scrolls: there the button shows until a jump is refused.
     const view = e.viewport
+    const canScroll = isTerminal ? view?.isFullscreen === true : !refusedOn.has(surface)
+    const columns = view?.columns ?? 80
+    const rows = view?.rows ?? 40
     const isLong =
-      view?.isFullscreen === true &&
+      canScroll &&
       e.props.isSummary !== true &&
-      estimateRows(e.props.text, view.columns) >=
-        Math.max(MIN_ROWS_FOR_BUTTON, Math.floor(view.rows / 2))
+      estimateRows(e.props.text, columns) >= Math.max(MIN_ROWS_FOR_BUTTON, Math.floor(rows / 2))
     if (!isLong) return next(e)
 
     // A small, dim control in the bottom right corner, out of the text's way.
@@ -194,6 +246,10 @@ export const register: Register = (on, options) => {
             label="Jump to the start of this reply"
             plain
             onPress={() => {
+              if (!isTerminal) {
+                void jumpOff($, start, surface)
+                return
+              }
               void jumpTo($, start).then(outcome => {
                 if (outcome !== 'gone') return
                 anchors.drop(start)
@@ -246,6 +302,7 @@ export const register: Register = (on, options) => {
     async ($, e, next) => {
       const isBack = matches(back, e)
       if (!isBack && !matches(forward, e)) return next(e)
+      hasSeenKey = true
       if (isFullscreen === false) {
         // Outside the fullscreen view the terminal scrolls, not Claude Code.
         if (!hasSaidFullscreen) {
@@ -288,4 +345,47 @@ export const register: Register = (on, options) => {
       }
     },
   )
+
+  // The check: what the running session tells about each requirement, and
+  // what to change where one is missing. It changes nothing itself.
+  on('command.run', { command: COMMAND }, async ($, e) => {
+    let surfaces: readonly string[] = []
+    try {
+      surfaces = await $.session.surfaces()
+    } catch {
+      surfaces = []
+    }
+    return {
+      text: checkReport({
+        platform,
+        isFullscreen: e.presentation.isFullscreen,
+        surfaces,
+        labels,
+        hasSeenKey,
+        refusedOn: [...refusedOn],
+        acceptedOn: [...acceptedOn],
+      }),
+    }
+  })
+}
+
+/**
+ * A press of the button on a surface other than the terminal: scrolls the
+ * reply's start into view. Where the surface refuses, the button is hidden
+ * there from now on, so it does not stay as a control that does nothing.
+ */
+async function jumpOff($: EngineInterface, id: string, surface: string): Promise<void> {
+  let deny: string | undefined
+  try {
+    deny = (await $.ui.scroll({ to: { requestId: id }, block: 'start' })).deny
+  } catch (error) {
+    deny = error instanceof Error ? error.message : String(error)
+  }
+  if (deny === undefined) {
+    acceptedOn.add(surface)
+    return
+  }
+  if (/moved meanwhile/.test(deny)) return
+  refusedOn.add(surface)
+  $.ui.toast(`This app did not let the mod scroll (${deny}). The ↑ top button is hidden here.`)
 }

@@ -320,3 +320,23 @@ export class Anchors {
     return undefined
   }
 }
+
+/**
+ * Where each reply starts, for a surface whose rows are not jump targets (the
+ * desktop app, VS Code, the mobile app): a block without the bullet belongs to
+ * the newest reply drawn before it, fixed when first seen.
+ */
+export class ReplyStarts {
+  private readonly starts = new Map<string, string>()
+  private newest: string | undefined
+
+  startOf(id: string, isFirstOfReply: boolean): string {
+    const known = this.starts.get(id)
+    if (known !== undefined) return known
+    const start = isFirstOfReply || this.newest === undefined ? id : this.newest
+    if (isFirstOfReply) this.newest = id
+    if (this.starts.size >= MAX_ANCHORS * 4) this.starts.clear()
+    this.starts.set(id, start)
+    return start
+  }
+}

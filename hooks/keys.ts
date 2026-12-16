@@ -7,7 +7,7 @@ export type KeySpec = {
   ctrl: boolean
   shift: boolean
   meta: boolean
-  /** How a hint names it: `Option+↑`. */
+  /** How a hint names it on a Mac: `Option+↑` (labelOf names it elsewhere). */
   label: string
 }
 
@@ -77,15 +77,27 @@ export function parseKey(text: string): KeySpec | { error: string } {
     return { error: 'Claude Code keeps ctrl+c, ctrl+d and ctrl+z for itself' }
   }
 
-  spec.label = [
+  spec.label = labelOf(spec, 'macos')
+  return spec
+}
+
+/**
+ * How a hint names a shortcut on the platform Claude Code runs on: the meta
+ * key is Option on a Mac and Alt elsewhere (`Option+↑`, `Alt+↑`).
+ */
+export function labelOf(
+  spec: Pick<KeySpec, 'key' | 'ctrl' | 'shift' | 'meta'>,
+  platform: string | undefined,
+): string {
+  const { key } = spec
+  return [
     spec.ctrl && 'Ctrl',
-    spec.meta && 'Option',
+    spec.meta && (platform === 'macos' ? 'Option' : 'Alt'),
     spec.shift && 'Shift',
     GLYPHS[key] ?? (key.length === 1 ? key.toUpperCase() : key[0]?.toUpperCase() + key.slice(1)),
   ]
     .filter(Boolean)
     .join('+')
-  return spec
 }
 
 /** Whether a key event is this shortcut, modifiers exactly. */

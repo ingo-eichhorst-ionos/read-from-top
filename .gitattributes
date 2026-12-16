@@ -1,0 +1,2 @@
+# install.sh must keep LF endings, also when cloned on Windows and run in WSL.
+*.sh text eol=lf

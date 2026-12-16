@@ -1,0 +1,11 @@
+{
+  "name": "read-from-top",
+  "owner": { "name": "Ingo Eichhorst" },
+  "plugins": [
+    {
+      "name": "read-from-top",
+      "source": "./",
+      "description": "Read long replies from the top: a button and Option+Up/Down jump to the start of replies. Fullscreen TUI."
+    }
+  ]
+}

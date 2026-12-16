@@ -6,13 +6,28 @@ A mod for Claude Code: read long replies from the top. It jumps to the start of 
 
 | Control | Effect |
 |---|---|
-| **Option+↑** at the prompt (configurable) | Brings the start of the last reply to the top of the screen. Each further press goes one section further back: intermediate text, your prompt, earlier turns. Past the first section it goes to the very top. |
-| **Option+↓** at the prompt (configurable) | Jumps to the next section below the view. When there is none, it goes to the very bottom. |
+| **Option+↑** (Mac) / **Alt+↑** (Windows, Linux) at the prompt, configurable | Brings the start of the last reply to the top of the screen. Each further press goes one section further back: intermediate text, your prompt, earlier turns. Past the first section it goes to the very top. |
+| **Option+↓** / **Alt+↓** at the prompt, configurable | Jumps to the next section below the view. When there is none, it goes to the very bottom. |
 | **`↑ top`** in the bottom right corner of long replies | A click jumps to the start of that reply. |
+| **`/read-from-top`** | Checks in the running session what the mod needs, and names the fix for what is missing. |
 
-When new output arrives, Option+↑ starts again from the newest reply.
+When new output arrives, the jump back starts again from the newest reply.
 
 At the very top or the very bottom, the mod shows a hint. It picks one at random from eight lines per direction, never the same one twice in a row. The lines are in `hooks/hints.ts`.
+
+## Where it works
+
+| Where Claude Code runs | `↑ top` button | Shortcuts | Tested |
+|---|---|---|---|
+| Terminal on macOS (Terminal, iTerm2, Ghostty, WezTerm, the terminal of Zed, VS Code, Cursor or a JetBrains IDE) | yes, in the fullscreen view | yes, with Option as Meta | Zed |
+| Terminal on Linux, and WSL | yes, in the fullscreen view | yes | installer and mod tests on Debian 12 (Docker); not yet in a real Linux terminal |
+| Terminal on Windows (Windows Terminal, PowerShell, the terminal of an IDE) | yes, in the fullscreen view | yes | installer in PowerShell 7 on Linux (Docker); not yet on Windows |
+| VS Code extension (the Claude Code panel) | shows; whether the jump works is not tested | no: keys reach a mod only in a terminal | no |
+| Desktop app | shows; jump not tested | no | no |
+| Mobile app, Remote Control | shows; jump not tested | no | no |
+| Web (claude.ai/code) | only if the mod is installed in the cloud session (see [Installation](#installation)) | no | no |
+
+In the apps (desktop, VS Code, mobile) the mod cannot ask in advance whether the app lets a mod scroll its conversation. So the button shows there, and the first refused jump hides it on that surface, with a short message. An app could also accept the jump and not move; the mod cannot see that. `/read-from-top` says per app whether a jump was accepted, refused, or not tried yet.
 
 ## Shortcuts
 
@@ -23,53 +38,100 @@ Both shortcuts are settings of the mod:
 | `backKey` (Jump back shortcut) | `meta+up` | Start of the last reply, then further back |
 | `forwardKey` (Jump forward shortcut) | `meta+down` | Next reply below the view, then the bottom |
 
-Change them in `/config`, where each one is a row. Or set them in `~/.claude/settings.json`:
+`meta` is the Option key on a Mac and the Alt key on Windows and Linux. Change the shortcuts in `/config`, where each one is a row, or with the installer. Or set them in `~/.claude/settings.json`:
 
 ```json
 {
   "pluginConfigs": {
-    "read-from-top": {
-      "options": { "backKey": "ctrl+up", "forwardKey": "ctrl+down" }
+    "read-from-top@read-from-top": {
+      "options": { "backKey": "ctrl+shift+up", "forwardKey": "ctrl+shift+down" }
     }
   }
 }
 ```
 
-A plugin loaded with `--plugin-dir` may be keyed `read-from-top@inline` instead. A change reloads the mod with the new shortcuts.
+That key is for the installed mod. Loaded with `--plugin-dir`, it is `read-from-top` or `read-from-top@inline`. A change reloads the mod with the new shortcuts.
 
 **Format:** modifiers joined by `+`, then one key, in any case.
 
 - Modifiers: `ctrl`, `shift`, `meta`. `alt` and `option` mean `meta`. At least one is needed, so the prompt keeps its own keys.
 - Keys: a letter, digit or punctuation mark, or `up`, `down`, `left`, `right`, `pageup` (`pgup`), `pagedown` (`pgdn`), `home`, `end`, `return` (`enter`), `tab`, `escape` (`esc`), `backspace`, `delete`, `space`.
 - Examples: `meta+up`, `ctrl+shift+k`, `meta+pageup`.
-- Not possible: the Cmd key (the terminal does not pass it on), and `ctrl+c`, `ctrl+d`, `ctrl+z`, which Claude Code keeps for itself.
+- Not possible: the Cmd and Windows keys (the terminal does not pass them on), and `ctrl+c`, `ctrl+d`, `ctrl+z`, which Claude Code keeps for itself. A key your terminal, IDE or desktop takes for itself never arrives either, such as Ctrl+↑ on a Mac (Mission Control).
 
-A shortcut that does not read, or two that are the same, fall back to the defaults, and a message at the start of the session says so. The hints name the shortcuts as you set them.
+A shortcut that does not read, or two that are the same, fall back to the defaults, and a message at the start of the session says so. The hints name the shortcuts as you set them, with Option on a Mac and Alt elsewhere.
 
 ## Requirements
 
-- **Claude Code in fullscreen mode.** Set `"tui": "fullscreen"` in `~/.claude/settings.json`. In the classic mode the transcript lives in the terminal's scrollback, and no mod can scroll there. Without fullscreen the mod shows no button, and its shortcuts do what they would do without the mod. The first press says so once.
-- **A terminal that reports Option+arrow as Meta.** If Option+↑ does nothing, make the terminal send Option as Meta. In the macOS Terminal the setting is "Use Option as Meta key" (Settings › Profiles › Keyboard). The button works without this setting.
+- **In a terminal: Claude Code in the fullscreen view.** Set `"tui": "fullscreen"` in `~/.claude/settings.json` (on Windows `%USERPROFILE%\.claude\settings.json`). In the classic view the transcript lives in the terminal's scrollback, and no mod can scroll there. Without the fullscreen view the mod shows no button, and its shortcuts do what they would do without the mod. The first press says so once. Inside tmux, Claude Code starts in the classic view by default.
+- **For the shortcuts: a terminal that sends Option or Alt as Meta.** Terminals on Linux and Windows do so by default. On a Mac most do not: see [Troubleshooting](#troubleshooting). The button works without it.
 - Built and tested with Claude Code 2.1.347.
 
 ## Installation
 
-1. Unpack the archive, for example to `~/claude-mods/read-from-top`.
-2. Load the mod in one of these ways:
-   - **For one session:** `claude --plugin-dir ~/claude-mods/read-from-top`
-   - **Permanently:** Add the folder to `~/.claude/settings.json`. Separate several folders with `:`.
+Unpack the archive or clone the repository, for example to `~/claude-mods/read-from-top`. Keep the folder there: Claude Code reads the mod from it.
 
-     ```json
-     {
-       "env": {
-         "CLAUDE_CODE_PLUGIN_DIRS": "~/claude-mods/read-from-top"
-       }
-     }
-     ```
+**macOS, Linux and WSL:** in the terminal you use Claude Code in (not inside a Claude Code session), run:
 
-3. Restart Claude Code. Then check with `/plugin` that `read-from-top` is active.
+```sh
+~/claude-mods/read-from-top/install.sh
+```
 
-Claude Code watches a folder loaded this way. When you change a file, the mod reloads by itself.
+**Windows** (the installer is tested in PowerShell 7 on Linux, not yet on Windows or in Windows PowerShell 5.1): in PowerShell or Windows Terminal, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File $HOME\claude-mods\read-from-top\install.ps1
+```
+
+The installer checks each requirement and asks before it changes anything:
+
+| Check | When it fails, the installer offers to |
+|---|---|
+| Claude Code is installed, and its version | (warns when older than the tested version) |
+| `"tui": "fullscreen"` in the settings | set it (inside tmux it also warns that tmux starts the classic view) |
+| Option+↑ or Alt+↑ arrives as Meta+↑ (you press the key once) | in Zed on a Mac: set `option_as_meta`; elsewhere it names what to change, or lets you choose other shortcuts |
+| The mod starts with Claude Code | install it: `claude plugin install read-from-top --marketplace <folder>` |
+
+Each file it changes is backed up first (`*.bak-read-from-top-<time>`). Run it again at any time: when all is in place, it changes nothing. `install.sh --check` and `install.ps1 -Check` only check.
+
+Then start a new Claude Code session and run `/read-from-top`. It checks the same from inside, in the session as it runs.
+
+The desktop app and the VS Code extension on the same computer read the same user settings, so the installed mod should load there too. That is not tested yet.
+
+**Without the installer:**
+
+- **For one session:** `claude --plugin-dir ~/claude-mods/read-from-top`
+- **Permanently:** `claude plugin install read-from-top --marketplace ~/claude-mods/read-from-top`. This adds the folder as a marketplace in your user settings and installs the mod from it.
+- **From GitHub**, also in an app or a cloud session, at the Claude Code prompt: `/plugin install read-from-top --marketplace ingo-eichhorst/read-from-top`. This needs `.claude-plugin/marketplace.json` on the repository's main branch.
+
+**Changing the mod:** An installed mod is read from its folder, but not watched: after an edit, run `/reload-plugins`. A folder loaded with `--plugin-dir` is watched, and the mod reloads by itself.
+
+**Removing it:** `claude plugin uninstall read-from-top@read-from-top`, then `claude plugin marketplace remove read-from-top`.
+
+## Troubleshooting
+
+First run `/read-from-top` in a Claude Code session. It says whether the fullscreen view is on, whether a shortcut has reached the mod, and on which surfaces the button shows. Outside a session, `install.sh --check` or `install.ps1 -Check` checks the settings, and `/plugin` shows whether `read-from-top` is active.
+
+| What you see | Cause | Fix |
+|---|---|---|
+| No `↑ top` button under long replies in a terminal | Claude Code runs in the classic view, not in fullscreen. | Set `"tui": "fullscreen"` in the settings and restart. To try it without changing your settings: `claude --plugin-dir ~/claude-mods/read-from-top --settings '{"tui":"fullscreen"}'` |
+| The same, inside tmux | tmux starts the classic view by default. | As above; `/read-from-top` shows whether it took. |
+| The shortcut shows the hint "Jumps work in the fullscreen view only" | The keys arrive, but there is no fullscreen view to scroll. | As above. |
+| Option+↑ does nothing at all on a Mac, not even a hint | The terminal does not send Option as Meta, so the key never reaches the mod. | Turn on Option as Meta in your terminal (see below), or set other shortcuts (see [Shortcuts](#shortcuts)). |
+| Alt+↑ does nothing on Windows or Linux | Something before Claude Code takes Alt+↑: the terminal, the IDE, tmux or the desktop. | Free the key there, or set other shortcuts. |
+| In an app: "This app did not let the mod scroll" | The app does not let mods scroll its conversation. | Nothing to fix in the mod: the button stays hidden there until the mod reloads. |
+
+**Option as Meta on a Mac, by terminal:**
+
+| Terminal | Setting |
+|---|---|
+| macOS Terminal | Settings › Profiles › Keyboard › "Use Option as Meta key" |
+| iTerm2 | Settings › Profiles › Keys › "Left/Right Option key": `Esc+` |
+| Zed (built-in terminal) | In `~/.config/zed/settings.json`: `"terminal": { "option_as_meta": true }`. It is off by default. |
+| VS Code, Cursor (built-in terminal) | Setting `"terminal.integrated.macOptionIsMeta": true` |
+| Ghostty | In `~/.config/ghostty/config`: `macos-option-as-alt = true` |
+
+With Option as Meta on, Option no longer types special characters in that terminal (on a German layout for example `@`, `~`, `[`, `]`, `{`, `}`, `\|`). If you need them, keep the setting off and change `backKey` and `forwardKey` instead.
 
 ## How it works
 
@@ -80,6 +142,8 @@ The mod changes no reply and sends nothing anywhere. It hooks into these places 
 - **`ui.render` for `AbovePrompt`:** The mod reads whether the transcript is scrolled back (`view.isScrolledBack`). That tells it whether you are already at the bottom. It draws no row there.
 - **`session.start`, `session.load`, `session.end` and `state.set`:** The mod takes back the jump targets kept with the conversation after a reload, a restart, `/resume`, `/branch` or `/rewind`, and starts over after `/clear`.
 - **`ui.key` at the prompt:** The mod takes its two shortcuts. Its matcher names only their keys, so no other key waits on the mod.
+- **`command.run` for `/read-from-top`:** The check. It reads the fullscreen state the command is run in (`presentation.isFullscreen`), the platform (`$.session.info()`), the surfaces the session draws on (`$.session.surfaces()`), and whether a shortcut has reached the mod. It changes nothing.
+- **Off the terminal** (desktop app, VS Code, mobile app) the mod draws only the button. Those surfaces count what is in view in their own units and may draw the session at the same time as the terminal, so they keep their own reply starts and never change the terminal's jump targets.
 
 ### What is in view
 
@@ -127,15 +191,20 @@ Claude Code gives a key hook only 50 ms to answer. The mod starts the scroll cal
 | File | Content |
 |---|---|
 | `.claude-plugin/plugin.json` | Name, version and description of the mod |
+| `.claude-plugin/marketplace.json` | Makes the folder a marketplace, so `claude plugin install` can install the mod from it |
+| `install.sh` | Installer for macOS, Linux and WSL: checks the requirements and installs the mod, asking before each change |
+| `install.ps1` | The same for Windows (PowerShell 5.1 and 7) |
 | `hooks/hooks.json` | Names the hooks module |
 | `hooks/register.tsx` | The hooks: record messages, draw the button, take the keys, keep the targets across reloads |
 | `types/index.d.ts` | The type of the jump targets kept in the session's state |
 | `hooks/anchors.ts` | Jump logic and height estimate, testable without a terminal |
+| `hooks/check.ts` | The text of `/read-from-top` |
+| `hooks/check.test.ts` | Tests of the check, per platform and surface |
 | `hooks/hints.ts` | The hints for the very top and the very bottom, picked at random |
 | `hooks/keys.ts` | Reads the shortcuts from the settings |
 | `hooks/keys.test.ts` | Tests of reading and matching the shortcuts |
 | `hooks/anchors.test.ts` | Tests of the jump logic and the hints |
-| `hooks/button.test.tsx` | Tests of the button: long reply, short reply, no fullscreen |
+| `hooks/button.test.tsx` | Tests of the button: long reply, short reply, no fullscreen, the apps' surfaces, a refused jump |
 
 ## Check and test
 
@@ -143,6 +212,8 @@ Claude Code gives a key hook only 50 ms to answer. The mod starts the scroll cal
 claude plugin validate ~/claude-mods/read-from-top
 claude plugin test ~/claude-mods/read-from-top
 ```
+
+The installers were tested in Docker against a real Claude Code (2.1.348): `install.sh` under bash 5 on Debian 12, once each with jq, with only python3 and with only node as the JSON tool; `install.ps1` in PowerShell 7 on Linux. The runs covered a fresh install, a rerun, a disabled mod, a mod installed for one project, other shortcuts, a key that does not arrive, and a `settings.json` that is not valid JSON. After the install, `claude -p "/read-from-top"` without `--plugin-dir` loaded the mod. The key test ran on a pseudo terminal, not in a real terminal. On macOS, `install.sh` ran under bash 3.2 against a stand-in for `claude`. Not tested: Windows itself, Windows PowerShell 5.1.
 
 ## Customize
 

@@ -1,0 +1,147 @@
+# Runs the mod's tests and both installers against a real Claude Code on
+# Windows (Windows PowerShell 5.1 and PowerShell 7), Linux and macOS.
+name: installers
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]   # powershell is Windows PowerShell 5.1
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      EXE: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Claude Code
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+          & $env:EXE -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Validate and test the mod
+        if: matrix.shell == 'pwsh'
+        run: |
+          claude plugin validate .
+          if ($LASTEXITCODE) { exit 1 }
+          claude plugin test .
+          if ($LASTEXITCODE) { exit 1 }
+
+      # A folder with a space, read through backslash paths, as on a user's machine.
+      - name: Copy the mod to a folder with a space
+        run: |
+          $dir = Join-Path $HOME 'claude mods\read-from-top'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -Recurse -Force -Path .\* -Destination $dir
+          Copy-Item -Recurse -Force -Path .\.claude-plugin -Destination $dir
+          "MOD=$dir" >> $env:GITHUB_ENV
+
+      - name: Settings the install must keep
+        run: |
+          New-Item -ItemType Directory -Force -Path "$HOME\.claude" | Out-Null
+          $json = '{"permissions":{"allow":["Bash(ls)"],"deny":[]},"statusLine":{"type":"command","command":"echo ' + [char]0xE4 + ' <x>"}}'
+          [IO.File]::WriteAllText("$HOME\.claude\settings.json", $json)
+
+      - name: Check only, before the install (expects exit 2)
+        run: |
+          & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1" -Check
+          if ($LASTEXITCODE -ne 2) { Write-Error "exit $LASTEXITCODE, expected 2"; exit 1 }
+
+      - name: Install, answering yes
+        run: |
+          "y`ny`n" | & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1"
+          if ($LASTEXITCODE -ne 0) { Write-Error "exit $LASTEXITCODE, expected 0"; exit 1 }
+
+      - name: Settings and plugin list after the install
+        run: |
+          $path = "$HOME\.claude\settings.json"
+          Get-Content -Raw $path
+          $bytes = [IO.File]::ReadAllBytes($path)
+          if ($bytes[0] -eq 0xEF) { throw 'settings.json starts with a byte order mark' }
+          $s = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+          if ($s.tui -ne 'fullscreen') { throw 'tui is not fullscreen' }
+          if (@($s.permissions.allow).Count -ne 1 -or $s.permissions.allow[0] -ne 'Bash(ls)') { throw 'permissions.allow changed' }
+          if ($null -eq $s.permissions.deny -or @($s.permissions.deny).Count -ne 0) { throw 'permissions.deny changed' }
+          if ($s.statusLine.command -ne ('echo ' + [char]0xE4 + ' <x>')) { throw 'statusLine.command changed' }
+          $list = (claude plugin list --json) -join "`n" | ConvertFrom-Json
+          $mod = $null
+          foreach ($p in $list) { if ($p.id -eq 'read-from-top@read-from-top') { $mod = $p } }
+          $mod | Format-List | Out-String | Write-Host
+          if (-not $mod -or -not $mod.enabled -or $mod.scope -ne 'user') { throw 'the mod is not installed for the user' }
+
+      - name: Check only, after the install (expects exit 0)
+        run: |
+          & $env:EXE -NoProfile -ExecutionPolicy Bypass -File "$env:MOD\install.ps1" -Check
+          if ($LASTEXITCODE -ne 0) { Write-Error "exit $LASTEXITCODE, expected 0"; exit 1 }
+
+      - name: A session without --plugin-dir loads the mod
+        working-directory: ${{ runner.temp }}
+        run: |
+          $out = (claude -p '/read-from-top' 2>&1) -join "`n"
+          $out
+          if ($out -notmatch 'Platform: Windows') { throw 'the mod did not answer /read-from-top' }
+
+  unix:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Claude Code
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+          bash --version | head -1
+
+      - name: Validate and test the mod
+        run: |
+          claude plugin validate .
+          claude plugin test .
+
+      - name: Check only, before the install (expects exit 2)
+        run: |
+          code=0; ./install.sh --check || code=$?
+          test "$code" -eq 2
+
+      # The key test reads the terminal: answer it on a pseudo terminal, with
+      # Alt+Up as xterm sends it.
+      - name: Install, answering yes
+        run: >-
+          python3 .github/scripts/pty-drive.py ./install.sh
+          'fullscreen.* \[y/N\]' 'y\n'
+          'Press .* now' '\x1b[1;3A'
+          'Install it now\? \[y/N\]' 'y\n'
+
+      - name: Check only, after the install (expects exit 0)
+        run: |
+          cat ~/.claude/settings.json
+          ./install.sh --check
+
+      - name: A session without --plugin-dir loads the mod
+        working-directory: ${{ runner.temp }}
+        run: |
+          claude -p '/read-from-top' 2>&1 | tee out.txt
+          grep -Eq 'Platform: (Linux|macOS)' out.txt
