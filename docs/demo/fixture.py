@@ -20,24 +20,22 @@ def assistant(text, i):
         content=[dict(type='text', text=text)], stop_reason='end_turn', stop_sequence=None,
         usage=dict(input_tokens=1, output_tokens=1)))); parent = u
 user('What does a database index do?', 1)
-assistant('An index is a sorted copy of one or more columns, with a pointer back to each row. '
-          'It lets the database find rows without reading the whole table.', 2)
+assistant('A sorted copy of some columns, with a pointer to each row, so the database skips the full scan.', 2)
 user('Explain how a B-tree index finds a row, step by step.', 3)
+# Short, distinct sections, so the top, the middle and the end of the reply look different.
 sections = [
- ('The structure', 'A B-tree is a balanced tree of pages. Each page holds sorted keys and pointers. The root page sits on top, leaf pages at the bottom, and every leaf is the same distance from the root.'),
- ('Step 1: start at the root', 'The search reads the root page and compares the key it looks for with the keys stored there. Each key marks a boundary between two child pages.'),
- ('Step 2: pick a child', 'Between two boundaries lies exactly one child pointer. The search follows it one level down. A binary search inside the page keeps this fast even with hundreds of keys per page.'),
- ('Step 3: repeat down the levels', 'Every inner page works the same way. With 500 keys per page, three levels cover 125 million rows, so a lookup reads three or four pages.'),
- ('Step 4: read the leaf', 'The leaf page holds the key itself and the row\'s address. The database reads the row from the table, or answers from the index alone when it holds every column the query needs.'),
- ('Ranges', 'Leaf pages are linked left to right. For a range such as BETWEEN 10 AND 20 the search finds 10 once and then walks along the leaves until it passes 20.'),
- ('Writes', 'An insert puts the key into its leaf. A full leaf splits in two and pushes one key up to its parent, which can split in turn. That keeps the tree balanced.'),
- ('Costs', 'Every index makes writes slower and takes space. Index the columns you filter, join or sort on, and check with EXPLAIN that the planner uses them.'),
+ ('1. Start at the root', 'Read the root page and compare the key with its boundaries.'),
+ ('2. Pick a child', 'Follow the one pointer between the two boundaries around the key.'),
+ ('3. Go down the levels', 'Each inner page works the same; three levels cover millions of rows.'),
+ ('4. Read the leaf', 'The leaf holds the key and the address of the row.'),
+ ('5. Ranges', 'Leaves are linked, so a range walks along them.'),
+ ('6. Writes', 'A full leaf splits and pushes one key up, which keeps the tree balanced.'),
+ ('7. Costs', 'Every index slows writes and takes space.'),
 ]
-body = 'Here is how a lookup walks a B-tree, from the root down to the row.\n\n'
+body = 'A lookup walks the tree from the root down to the row.\n\n'
 for title, text in sections:
     body += '## %s\n\n%s\n\n' % (title, text)
-    body += '\n'.join('- %s' % s for s in ['Reads: one page per level', 'Compares: a binary search inside the page', 'Result: a pointer one level down']) + '\n\n'
-body += 'In short: an index lookup costs a few page reads, while a full scan reads every page of the table.'
+body += 'In short: a few page reads instead of a full scan.'
 assistant(body, 4)
 d = os.path.expanduser('~/.claude/projects/' + cwd.replace('/', '-'))
 os.makedirs(d, exist_ok=True)
