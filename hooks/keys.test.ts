@@ -1,0 +1,50 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { type KeySpec, matches, parseKey } from './keys'
+
+const spec = (text: string) => parseKey(text) as KeySpec
+
+describe('parseKey', () => {
+  test('reads the defaults', async () => {
+    expect(parseKey('meta+up')).toEqual({
+      key: 'up', ctrl: false, shift: false, meta: true, label: 'Option+↑',
+    })
+    expect(spec('meta+down').label).toBe('Option+↓')
+  })
+
+  test('takes alt and option for meta, any case and spaces', async () => {
+    expect(spec(' Alt + Up ')).toEqual(spec('meta+up'))
+    expect(spec('option+up')).toEqual(spec('meta+up'))
+  })
+
+  test('reads several modifiers, letters and aliases', async () => {
+    expect(spec('ctrl+shift+k')).toMatchObject({ key: 'k', ctrl: true, shift: true, label: 'Ctrl+Shift+K' })
+    expect(spec('meta+pgup')).toMatchObject({ key: 'pageup', label: 'Option+PageUp' })
+  })
+
+  test('refuses a shortcut without a modifier, so the prompt keeps its keys', async () => {
+    expect(parseKey('up')).toHaveProperty('error')
+  })
+
+  test('refuses what is no key or no modifier', async () => {
+    expect(parseKey('meta+uparrow')).toHaveProperty('error')
+    expect(parseKey('hyper+up')).toHaveProperty('error')
+    expect(parseKey('meta+')).toHaveProperty('error')
+  })
+
+  test('refuses the keys Claude Code keeps', async () => {
+    expect(parseKey('ctrl+c')).toHaveProperty('error')
+  })
+})
+
+describe('matches', () => {
+  test('needs the modifiers exactly', async () => {
+    expect(matches(spec('meta+up'), { key: 'up', meta: true })).toBe(true)
+    expect(matches(spec('meta+up'), { key: 'up' })).toBe(false)
+    expect(matches(spec('meta+up'), { key: 'up', meta: true, shift: true })).toBe(false)
+  })
+
+  test('a shifted letter matches whatever case the terminal reports', async () => {
+    expect(matches(spec('ctrl+shift+k'), { key: 'K', ctrl: true, shift: true })).toBe(true)
+  })
+})
