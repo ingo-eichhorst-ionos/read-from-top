@@ -63,6 +63,8 @@ These don't work as shortcuts:
 
 An invalid shortcut falls back to its default, and the mod shows a message when the session starts.
 
+In the terminal of VS Code and its forks (such as Cursor), Option/Alt+↑ and +↓ arrive as Ctrl+↑ and Ctrl+↓: VS Code's own key bindings send them so, on every platform. For `meta+up` and `meta+down` the mod takes those Ctrl keys too, so the defaults work there without a setting.
+
 ## Troubleshooting
 
 Run `/read-from-top` first.
@@ -80,7 +82,7 @@ Run `/read-from-top` first.
 | macOS Terminal | Settings › Profiles › Keyboard › "Use Option as Meta key" |
 | iTerm2 | Settings › Profiles › Keys › "Left/Right Option key": `Esc+` |
 | Zed | `~/.config/zed/settings.json`: `"terminal": { "option_as_meta": true }` (off by default) |
-| VS Code, Cursor | `"terminal.integrated.macOptionIsMeta": true` |
+| VS Code, Cursor | None for Option+↑/↓ (see [Shortcuts](#shortcuts)). Other Option shortcuts: `"terminal.integrated.macOptionIsMeta": true` |
 | Ghostty | `~/.config/ghostty/config`: `macos-option-as-alt = true` |
 
 With Option as Meta on, Option no longer types special characters (on a German layout `@ ~ [ ] { } |`). If you need them, change the shortcuts instead.

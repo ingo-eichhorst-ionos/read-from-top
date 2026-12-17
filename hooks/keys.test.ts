@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { type KeySpec, labelOf, matches, parseKey } from './keys'
+import { hasStandIn, type KeySpec, labelOf, matches, matchesStandIn, parseKey } from './keys'
 
 const spec = (text: string) => parseKey(text) as KeySpec
 
@@ -47,6 +47,27 @@ describe('parseKey', () => {
 
   test('refuses the keys Claude Code keeps', async () => {
     expect(parseKey('ctrl+c')).toHaveProperty('error')
+  })
+})
+
+describe('stand-ins: Ctrl+↑/↓, as VS Code sends Option/Alt+↑/↓', () => {
+  test('only a shortcut of the meta key alone and ↑ or ↓ has one', async () => {
+    expect(hasStandIn(spec('meta+up'))).toBe(true)
+    expect(hasStandIn(spec('alt+down'))).toBe(true)
+    expect(hasStandIn(spec('meta+shift+up'))).toBe(false)
+    expect(hasStandIn(spec('meta+pageup'))).toBe(false)
+    expect(hasStandIn(spec('meta+k'))).toBe(false)
+    expect(hasStandIn(spec('ctrl+up'))).toBe(false)
+  })
+
+  test('Ctrl and the same arrow, no other modifier', async () => {
+    expect(matchesStandIn(spec('meta+up'), { key: 'up', ctrl: true })).toBe(true)
+    expect(matchesStandIn(spec('meta+down'), { key: 'down', ctrl: true })).toBe(true)
+    expect(matchesStandIn(spec('meta+up'), { key: 'down', ctrl: true })).toBe(false)
+    expect(matchesStandIn(spec('meta+up'), { key: 'up', ctrl: true, shift: true })).toBe(false)
+    expect(matchesStandIn(spec('meta+up'), { key: 'up', ctrl: true, meta: true })).toBe(false)
+    expect(matchesStandIn(spec('meta+up'), { key: 'up', meta: true })).toBe(false)
+    expect(matchesStandIn(spec('ctrl+shift+up'), { key: 'up', ctrl: true })).toBe(false)
   })
 })
 

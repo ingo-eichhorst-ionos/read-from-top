@@ -3,7 +3,9 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { Anchors, estimateRows, ReplyStarts } from './anchors'
 import { COMMAND, checkReport, PASSING_DENIALS, refusesScrolling } from './check'
 import { pickHint } from './hints'
-import { DEFAULT_BACK, DEFAULT_FORWARD, type KeySpec, labelOf, matches, parseKey } from './keys'
+import {
+  DEFAULT_BACK, DEFAULT_FORWARD, hasStandIn, type KeySpec, labelOf, matches, matchesStandIn, parseKey,
+} from './keys'
 
 /** A reply at least this many rows tall (or half the screen) gets the button. */
 const MIN_ROWS_FOR_BUTTON = 15
@@ -371,21 +373,29 @@ export const register: Register = (on, options) => {
   // The two shortcuts at the prompt (Option+Up / Option+Down by default; the
   // terminal reports Option as meta). The matcher names their keys, so other
   // keys never wait on this hook; the hook checks the modifiers exactly.
+  // VS Code's terminal sends Option/Alt+↑/↓ as Ctrl+↑/↓: for a shortcut of
+  // meta and an arrow, that Ctrl key counts too, where nothing else binds it.
   const keys = [back, forward].flatMap(spec =>
     spec.key.length === 1 ? [spec.key, spec.key.toUpperCase()] : [spec.key],
   )
+  const hasStandIns = hasStandIn(back) || hasStandIn(forward)
   const matcher = {
     component: 'Prompt' as const,
     key: [...new Set(keys)],
-    ...(back.meta && forward.meta ? { meta: true as const } : {}),
+    ...(back.meta && forward.meta && !hasStandIns ? { meta: true as const } : {}),
     ...(back.ctrl && forward.ctrl ? { ctrl: true as const } : {}),
   }
   on(
     'ui.key',
     matcher,
     async ($, e, next) => {
-      const isBack = matches(back, e)
-      if (!isBack && !matches(forward, e)) return next(e)
+      let isBack = matches(back, e)
+      if (!isBack && !matches(forward, e)) {
+        // Not a shortcut as set: a terminal's stand-in for one, if the key is free.
+        if (e.action !== undefined) return next(e)
+        isBack = matchesStandIn(back, e)
+        if (!isBack && !matchesStandIn(forward, e)) return next(e)
+      }
       hasSeenKey = true
       // In an agent's transcript the targets, the conversation's rows, are not
       // drawn: the keys go on as they would.

@@ -27,7 +27,7 @@ const PLATFORM_NAMES: Record<string, string> = {
 /** How to make the terminal send the meta key, per platform. */
 function metaHint(platform: string | undefined): string {
   if (platform === 'macos') {
-    return 'Turn on "Option as Meta" in your terminal: Terminal › Settings › Profiles › Keyboard › "Use Option as Meta key"; iTerm2 › Profiles › Keys › Option key: Esc+; Zed: "terminal": { "option_as_meta": true }; VS Code: "terminal.integrated.macOptionIsMeta": true.'
+    return 'Turn on "Option as Meta" in your terminal: Terminal › Settings › Profiles › Keyboard › "Use Option as Meta key"; iTerm2 › Profiles › Keys › Option key: Esc+; Zed: "terminal": { "option_as_meta": true }. VS Code and Cursor need no setting for Option+↑/↓ (they send them as Ctrl+↑/↓, which the mod takes too); other Option shortcuts need "terminal.integrated.macOptionIsMeta": true.'
   }
   return 'Most terminals send Alt as Meta already. If yours does not, or an app takes Alt+arrows for itself (an IDE, a window manager), choose other shortcuts: backKey and forwardKey in /config.'
 }

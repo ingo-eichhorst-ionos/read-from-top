@@ -83,6 +83,12 @@ function Test-UsesMeta($back, $forward) {
   return ("$back`n$forward".ToLower() -match '(^|\+|\n)(meta|alt|option|opt)\+')
 }
 
+# True when one of the shortcuts is Alt alone and Up: the mod takes Ctrl+Up for
+# it, as the VS Code terminal (and Cursor's) sends Alt+Up as Ctrl+Up.
+function Test-TakesCtrlUp($back, $forward) {
+  return ("$back`n$forward".ToLower() -replace ' ', '') -match '(^|\n)(meta|alt|option|opt)\+up($|\n)'
+}
+
 # Asks for one shortcut; Enter keeps $default.
 function Read-Shortcut($label, $default) {
   while ($true) {
@@ -222,7 +228,14 @@ if (-not $interactive) {
       Warn 'Test skipped. In a session, press Alt+Up once and run /read-from-top to see it there.'
     } elseif ($key.Key -eq [ConsoleKey]::UpArrow -and ($key.Modifiers -band [ConsoleModifiers]::Alt)) {
       Ok 'Alt+Up arrives as Meta+Up.'
-    } elseif ($key.Key -eq [ConsoleKey]::UpArrow) {
+    } elseif ($key.Key -eq [ConsoleKey]::UpArrow -and $key.Modifiers -eq [ConsoleModifiers]::Control) {
+      if (Test-TakesCtrlUp $script:Back $script:Forward) {
+        Ok 'Alt+Up arrives as Ctrl+Up, as VS Code and Cursor send it. The mod takes that for Alt+Up.'
+      } else {
+        Bad 'Alt+Up arrives as Ctrl+Up, as VS Code and Cursor send it. The mod takes that only for alt+up.'
+        $keyFailed = $true
+      }
+    } elseif ($key.Key -eq [ConsoleKey]::UpArrow -and $key.Modifiers -eq 0) {
       Bad 'Alt+Up arrives as a plain Up: something takes the Alt key.'
       $keyFailed = $true
     } else {
@@ -231,7 +244,7 @@ if (-not $interactive) {
     }
   }
   if ($keyFailed) {
-    Info 'Windows Terminal and the VS Code terminal send Alt+Up as it is. When it does not arrive,'
+    Info 'Windows Terminal sends Alt+Up as it is, the VS Code terminal as Ctrl+Up. When neither arrives,'
     Info 'a key binding of the terminal, the IDE or another tool takes it: free the key there,'
     Info 'or choose other shortcuts.'
     Info 'Other shortcuts, without Alt (Enter keeps these; a key Windows takes for itself does not work either):'

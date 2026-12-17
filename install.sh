@@ -316,7 +316,8 @@ meta_hint() {
     Apple_Terminal) info "Terminal: Settings › Profiles › Keyboard › \"Use Option as Meta key\"" ;;
     iTerm.app)      info "iTerm2: Settings › Profiles › Keys › \"Left Option key\" and \"Right Option key\": Esc+" ;;
     zed)            info "Zed: in $ZED_SETTINGS: \"terminal\": { \"option_as_meta\": true }" ;;
-    vscode)         info "VS Code / Cursor: setting \"terminal.integrated.macOptionIsMeta\": true" ;;
+    vscode)         info "VS Code / Cursor: Option+↑/↓ need no setting (they arrive as Ctrl+↑/↓, which the mod takes);"
+                    info "other Option shortcuts need the setting \"terminal.integrated.macOptionIsMeta\": true" ;;
     ghostty)        info "Ghostty: in ~/.config/ghostty/config: macos-option-as-alt = true" ;;
     WezTerm)        info "WezTerm: in .wezterm.lua: config.send_composed_key_when_left_alt_is_pressed = false" ;;
     *)              info "Look for \"Option as Meta\" or \"Option as Alt\" in your terminal's settings." ;;
@@ -333,6 +334,11 @@ valid_shortcut() {
 # True when one of the shortcuts given needs the Meta key.
 uses_meta() {
   printf '%s\n' "$@" | tr 'A-Z' 'a-z' | grep -Eq '(^|\+)(meta|alt|option|opt)\+'
+}
+# Whether a shortcut is the meta key alone and ↑: the mod takes Ctrl+↑ for it,
+# as VS Code's terminal (and Cursor's) sends Option/Alt+↑ as Ctrl+↑.
+takes_ctrl_up() {
+  printf '%s\n' "$@" | tr 'A-Z' 'a-z' | tr -d ' ' | grep -Eq '^(meta|alt|option|opt)\+up$'
 }
 
 # Asks for one shortcut on the terminal; Enter keeps $2. Sets KEY.
@@ -381,6 +387,12 @@ test_meta_key() {
       warn "Test skipped. In a session, press $META+↑ once and run /read-from-top to see it there." ;;
     *" 1b 5b 31 3b 33 41 "*|*" 1b 5b 31 3b 34 41 "*|*" 1b 5b 31 3b 37 41 "*|*" 1b 5b 31 3b 38 41 "*|*" 1b 1b 5b 41 "*|*" 1b 1b 4f 41 "*)
       ok "$META+↑ arrives as Meta+↑." ;;
+    *" 1b 5b 31 3b 35 41 "*)
+      if takes_ctrl_up "$BACK" "$FORWARD"; then
+        ok "$META+↑ arrives as Ctrl+↑, as VS Code and Cursor send it. The mod takes that for $META+↑."
+      else
+        KEY_FAILED=1; bad "$META+↑ arrives as Ctrl+↑, as VS Code and Cursor send it. The mod takes that only for meta+up."
+      fi ;;
     *" 1b 5b 41 "*|*" 1b 4f 41 "*)
       KEY_FAILED=1; bad "$META+↑ arrives as a plain ↑: the terminal does not send $META as Meta." ;;
     *)

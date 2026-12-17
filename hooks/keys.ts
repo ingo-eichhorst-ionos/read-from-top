@@ -99,6 +99,33 @@ export function labelOf(
     .join('+')
 }
 
+/**
+ * Whether a terminal may send this shortcut as Ctrl and the same key: the
+ * meta key alone and ↑ or ↓. VS Code's terminal (and its forks, such as
+ * Cursor) has built-in key bindings that send Option/Alt+↑ and +↓ as Ctrl+↑
+ * and Ctrl+↓, on every platform, before the key reaches the program.
+ */
+export function hasStandIn(spec: KeySpec): boolean {
+  return spec.meta && !spec.ctrl && !spec.shift && (spec.key === 'up' || spec.key === 'down')
+}
+
+/**
+ * Whether a key event is the Ctrl key a terminal sends in place of this
+ * shortcut (see hasStandIn): Ctrl and the same arrow, no other modifier.
+ */
+export function matchesStandIn(
+  spec: KeySpec,
+  e: { key: string; ctrl?: true; shift?: true; meta?: true },
+): boolean {
+  return (
+    hasStandIn(spec) &&
+    e.key.toLowerCase() === spec.key &&
+    e.ctrl === true &&
+    e.shift !== true &&
+    e.meta !== true
+  )
+}
+
 /** Whether a key event is this shortcut, modifiers exactly. */
 export function matches(
   spec: KeySpec,
